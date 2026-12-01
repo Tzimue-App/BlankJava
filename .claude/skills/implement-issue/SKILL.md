@@ -21,7 +21,7 @@ Every comment you post starts with the marker line `<!-- implement-issue -->`. A
 2. `gh issue view $ARGUMENTS --json number,title,body,milestone,state,labels`. Stop if it is closed.
 3. Sub-issues, in GitHub order: `gh api repos/{owner}/{repo}/issues/$ARGUMENTS/sub_issues --jq '.[] | [.number, .title, .state] | @tsv'`. For each one, read it (`gh issue view <n> --json number,title,body,state`) and its blockers: `gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '.[].number'`. No sub-issue: the issue itself is the only unit (section 4 runs once, on the issue branch, without a sub-issue pull request).
 4. Milestone branch: the milestone title ends with `(vX.Y.Z)`, so the branch is `vX.Y.Z-a`. Issue branch: the remote branch `origin/<type>/$ARGUMENTS-<slug>` (`git fetch origin`, then `git branch -r --list "origin/*/$ARGUMENTS-*"`, excluding the sub-issue branches `*/$ARGUMENTS-<n>-*`). If there is none, stop: `/start-issue $ARGUMENTS` creates it.
-5. Readiness: every sub-issue still to do has its acceptance criteria filled in. If one has not, stop and name it.
+5. Readiness: first finish any pause cut short (step 4.6) on the open pull requests of the issue (into the issue branch, and the issue pull request). Every sub-issue still to do has its acceptance criteria filled in. If one has not, stop and name it (for a sub-issue of a pause, also the unit it blocks: the person writes its criteria).
 6. Titles: the pull request reuses the issue title, and with a squash merge it becomes the commit subject. Check the title of the issue, and of every sub-issue still to do, against `.github/ISSUE_GUIDELINES.md` *Titles*. If one does not follow it, propose a title that does and ask the person; on a yes, `gh issue edit <n> --title "<title>"`, otherwise keep it.
 
 ## 2. Work out the state
@@ -31,11 +31,12 @@ For each sub-issue, the first matching row gives its state:
 | Fact (GitHub or git) | State |
 |---|---|
 | A merged pull request into the issue branch whose body has `Closes #<n>` (`gh pr list --base <issue-branch> --state merged --search "<n> in:body" --json number,body`) | done (if the sub-issue is still open, close it as in step 4.5) |
+| Its blockers are not all done, or an open pull request whose last pause marker (`### Paused for #<m>` or `### Rounds reset`) is `### Paused for #<m>` with #<m> not done | blocked |
+| An open pull request whose last pause marker is `### Paused for #<m>` (#<m> done) | in review: resume first (step 4.7) |
 | An open pull request with the `need-manual` label | waiting for the person |
 | An open pull request whose head commit has the `agent-review` status `success` | waiting for merge |
-| An open pull request otherwise | in review: the next round is 1 + the number of `### Review round` comments |
+| An open pull request otherwise | in review: the next round is 1 + the number of `### Review round` comments after the last `### Rounds reset` |
 | The sub-issue branch exists (local or remote) | in development |
-| Its blockers are not all done | blocked |
 | Otherwise | to do |
 
 Show the table to the person, then continue with the first sub-issue that is **in review**, **in development** or **to do**, in GitHub order. On **waiting for the person**, apply section 6 first. On **waiting for merge**, apply step 4.5. When every sub-issue is done, go to section 7. When the only ones left are blocked or waiting, stop and say what each one waits for.
@@ -55,12 +56,20 @@ An issue without sub-issues is worked on the issue branch itself: `git switch <i
 3. **Review round** `k` (from section 2's count, at most 3):
    - Call `reviewer` with the sub-issue text and `git diff origin/<issue-branch>...HEAD`; from round 2, also the round number, the rejected findings with their reasons, the open findings and `git diff <last reviewed commit>..HEAD`.
    - Run the `code-review` skill at level `medium` on the pull request (`medium <pr-number>`), without `--comment` and without `--fix`.
-   - **Triage** every finding yourself, by the rules below: `fix`, `reject` or `bucket` (needs a decision of the person: post it as in step 4.1, minor, or section 6, critical).
+   - **Triage** every finding yourself, by the rules below: `fix`, `reject` or `bucket` (needs a decision of the person: post it as in step 4.1, minor, or section 6, critical); a pre-existing one: `question` or `blocking sub-issue`.
    - Post the round comment (format below).
+   - A `blocking sub-issue` decision: no fix pass for this round (nor the `nit` pass); pause (step 4.6) and end the run.
    - Stop the loop when no `important` finding is left to fix, or after round 3. Before stopping, if findings of severity `nit` were triaged `fix`, call `implementer` once more for them and post a `### Fix round k` comment; that pass is not reviewed again and does not count as a round.
    - Otherwise call `implementer` with the findings to fix (ids, file, line, situation) and the parent issue text, push its commits, post `### Fix round k` (commits and the findings each one fixes, model, tokens), and start the next round.
 4. **Status.** On the head commit: `gh api repos/{owner}/{repo}/statuses/$(git rev-parse HEAD) -f state=<success|failure> -f context=agent-review -f description="<n> rounds, <f> fixed, <r> rejected, <b> in the bucket"`. `success` only when no `important` finding is left open; after 3 rounds with an `important` finding open, `failure`, add the `need-manual` label and list the open findings in a comment. Then `gh pr ready <pr>` on `success`.
 5. **Wait for the merge.** A sub-issue pull request is merged by GitHub (auto-merge on `agent-review`, #131) or by the person. Check `gh pr view <pr> --json state` every 30 seconds for up to 15 minutes, with one background command. Merged: close the sub-issue if it is still open (`gh issue close <n> --comment "Merged into <issue-branch> by #<pr> (/implement-issue)."`; `Closes #<n>` only acts on the default branch, and an open sub-issue keeps the next one *blocked* in GitHub), then back to section 2. Not merged: stop and tell the person to merge it (or check auto-merge) and to run `/implement-issue $ARGUMENTS` again.
+6. **Pause** for the `blocking sub-issue` findings of round `k` (step 4.3 or 7.5), one sub-issue for all of them. Each part is skipped when already done; a `### Review round` comment with a `blocking sub-issue` decision and no `### Paused for` comment after it is a pause cut short, finished from the part not done.
+   1. The round comment gives the decision `blocking sub-issue: pending (<criterion>)`.
+   2. Create the sub-issue (`gh issue create`, unless a sub-issue of `$ARGUMENTS` already links that round comment): the template of the unit's issue, a title by *Titles*, the findings with their file:line and the round comment link in *Current state* (bug: *Actual behaviour*; feature: *Context and motivation*), no acceptance criteria. Attach it under `$ARGUMENTS`, never under a sub-issue (`gh api repos/{owner}/{repo}/issues/$ARGUMENTS/sub_issues -F sub_issue_id=<id of #<n>>`), and make it block the unit: `gh issue edit <unit> --add-blocked-by <n>`.
+   3. In the round comment, `pending` becomes `#<n>` (`gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -F body=@<file>`).
+   4. On the unit pull request: `agent-review` `failure` with the description `paused for #<n>` (as in step 4.4), the `need-manual` label, and a comment `### Paused for #<n>` with the findings and the next action: the person writes the acceptance criteria of #<n>, then runs `/implement-issue $ARGUMENTS`. This `need-manual` is not a section 6 question: it needs no answer, step 4.7 removes it.
+   5. End the run (section 8). Nothing is pushed on the unit branch until step 4.7.
+7. **Resume** a pull request paused for #<m> once #<m> is done: remove `need-manual` (`gh pr edit <pr> --remove-label need-manual`); for a sub-issue, `git fetch origin`, `git merge origin/<issue-branch>` (a conflict: section 6) and `git push`; post `### Rounds reset (after #<m>)`; then step 4.3 (or 7.5) from round 1, three rounds. In every round after the reset, tell `reviewer` that the changes of #<m> in the diff were reviewed in its pull request and are not judged against the unit's acceptance criteria.
 
 Triage rules:
 
@@ -68,6 +77,7 @@ Triage rules:
 - `reject` only for one of these reasons, written in the decision: **wrong** (say what in the code or the issue shows it), **out of scope** (name the acceptance criterion it goes beyond, or the other sub-issue that covers it), or **already rejected** (give the round and id). The severity is never a reason: "nit" alone is not a rejection.
 - A finding raised by both `reviewer` and `code-review` cannot be rejected as out of scope: `fix` it, or `bucket` it when it needs a decision of the person.
 - When in doubt between `reject` and `bucket`, choose `bucket`.
+- A **pre-existing** finding (the defect is already at `origin/<base>`, the base of the unit: `code-review` severity `pre_existing`, or a `reviewer` finding you find unchanged in `git show origin/<base>:<file>`) is never fixed in the pull request. If it prevents an acceptance criterion of the unit, the decision is `blocking sub-issue: #<n> (<criterion>)` (step 4.6); otherwise post it on the `question` issue as in step 4.1, decision `question: <link>`. In doubt, ask the person (section 6).
 
 Round comment, posted on the sub-issue pull request (on the issue pull request in section 7):
 
@@ -76,7 +86,7 @@ Round comment, posted on the sub-issue pull request (on the issue pull request i
 ### Review round <k> — APPROVE | CHANGES
 | id | severity | file:line | finding | decision |
 |---|---|---|---|---|
-| R<k>-1 | important | path/File.java:42 | <one line> | fix / rejected: <reason> / bucket: <link> |
+| R<k>-1 | important | path/File.java:42 | <one line> | fix / rejected: <reason> / bucket: <link> / question: <link> / blocking sub-issue: #<n> (<criterion>) |
 
 Reviewers: reviewer (<model>, <tokens> tokens), code-review medium (<model>, tokens n/a)
 Implementer so far: <model>, <tokens> tokens over <runs> runs
@@ -103,6 +113,7 @@ Not verified: <criterion> — <check>, ...
 When every sub-issue is done (or for an issue without sub-issues, after step 4.1 on the issue branch):
 
 On resume, once the issue pull request exists, steps 7.2 and 7.4 are skipped (not recorded on the `Skipped` line), and steps 7.1 and 7.3 run again; if step 7.3 committed (a merge of the milestone branch, `CHANGELOG.md`), `git push` before the next step. Git and the marker comments on the issue pull request give the next step; a fix pass is done only once its commits are pushed and its `### Fix round` comment is posted:
+- The last pause marker is `### Paused for #<n>` (#<n> is done, or section 2 would not lead here): step 4.7, then round 1 of step 7.5. Otherwise only the marker comments after the last `### Rounds reset` count below.
 - No `### Review round` comment: round 1 of step 7.5.
 - The last marker comment is `### Review round <k>`, with no `### Fix round <k>`: do that fix pass from the findings of the comment, without a new review. After the last round (no `important` finding left to fix, or round 3), it takes only the `nit` findings triaged `fix`, as in step 4.3.
 - The last is `### Fix round <k>`: round k+1, or step 7.6 if round k was the last.
