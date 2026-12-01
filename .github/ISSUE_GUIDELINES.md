@@ -29,10 +29,13 @@ Security vulnerabilities are **never** filed as issues: use *Security → Report
 
 [Conventional Commits](https://www.conventionalcommits.org/) style, describing the outcome rather than the task. The PR title reuses it, and becomes the squash commit message.
 
-- Good: `fix(backend): expired JWT returns 500 instead of 401`
+- Good: `fix(backend): expired JWT returns 401`
 - Bad: `JWT bug`
+- Bad: `fix(backend): expired JWT returns 500 instead of 401` (states the bug)
 
-`<area>` is one of `api`, `backend`, `frontend`, `e2e`, `db`, `logging`, `infra`, `ci`, `docs`.
+A `fix` title states the outcome too, what is true once fixed, not the bug: the bug goes in the issue body (*Actual behaviour*).
+
+`<area>` is one of `api`, `backend`, `frontend`, `e2e`, `db`, `logging`, `infra`, `ci`, `docs`, `tooling` (Claude Code configuration, hooks, skills, agents, repository scripts such as `bump_version.py`).
 
 ## Content
 

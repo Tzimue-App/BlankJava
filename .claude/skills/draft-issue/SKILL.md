@@ -13,7 +13,7 @@ Rules: `.github/ISSUE_GUIDELINES.md` (templates, titles, content, milestones) an
 2. Choose the template by the table in the guidelines: bug report (`fix`), feature request (`feat`), improvement (`chore`, `refactor`, `perf`, `security`, `ci`, `docs`, `test`). Read its `.github/ISSUE_TEMPLATE/<template>.yml` and follow its fields and their order.
 3. Look at the code and the existing issues before writing (`gh issue list --state all --search "<keywords>"`): avoid a duplicate and cite real files.
 4. Write the draft in `.github/issues/<milestone-id>-<nn>-<slug>.md` (`.github/issues/` is git-ignored and may be empty: take the milestone id and the next number from `docs/roadmap.md`, e.g. `M1-03`):
-   - the title as a Conventional Commits line, `<type>(<area>): <outcome>`, with `<area>` one of `api`, `backend`, `frontend`, `e2e`, `db`, `logging`, `infra`, `ci`, `docs`; describe the outcome, not the task;
+   - the title as a Conventional Commits line, `<type>(<area>): <outcome>`, with `<area>` one of `api`, `backend`, `frontend`, `e2e`, `db`, `logging`, `infra`, `ci`, `docs`, `tooling` (Claude Code configuration, hooks, skills, agents, repository scripts such as `bump_version.py`); describe the outcome, not the task, and for a `fix` the outcome once fixed, not the bug (the bug goes in *Actual behaviour*);
    - one section per template field, with the template headings;
    - code references as `path/File.java:line`, specs as `docs/technical_analysis.md#section`;
    - acceptance criteria as **Given / when / then**, including the failure paths, plus a non-regression line;
