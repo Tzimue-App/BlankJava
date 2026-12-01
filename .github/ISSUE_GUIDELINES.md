@@ -31,6 +31,7 @@ Security vulnerabilities are **never** filed as issues: use *Security → Report
 
 - Good: `fix(backend): expired JWT returns 401`
 - Bad: `JWT bug`
+- Bad: `fix(backend): expired JWT returns 500 instead of 401` (states the bug)
 
 A `fix` title states the outcome too, what is true once fixed, not the bug: the bug goes in the issue body (*Actual behaviour*).
 
