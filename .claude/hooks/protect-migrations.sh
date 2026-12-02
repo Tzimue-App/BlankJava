@@ -8,7 +8,7 @@ file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
 [ -n "$file" ] || exit 0
 
 rel="$(relative_target "$file")"
-case "$rel" in
+case "$(path_key "$rel")" in
   backend/src/main/resources/db/migration/*) ;;
   *) exit 0 ;;
 esac

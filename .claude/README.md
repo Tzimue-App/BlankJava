@@ -56,6 +56,8 @@ Merge rules (issue #119):
 
 Declared in `.claude/settings.json`, scripts in `.claude/hooks/` (Bash, they read the hook input with `jq`: on Windows install Git for Windows and `jq`). Check with `/hooks`.
 
+The hooks match the `file_path` of an `Edit` or `Write` relative to the project root (`relative_target` in `lib.sh`). On Windows (when `cygpath` is available) the comparison ignores case, as the file system does: the root prefix and the patterns of `protect-migrations.sh` and `format-frontend.sh` are matched on a lower-cased key (`path_key`), while the relative path keeps its original case to reach the file and in messages (so `C:\…\Backend\…\V1__baseline.sql` is still an existing migration, and a folder made case-sensitive with `fsutil file setCaseSensitiveInfo` is checked with the exact name), and `audit-write-guard.sh` matches its own folder `.audits/claude-env/` in its exact case (in a case-sensitive root, `.Audits/Claude-Env/` is another folder, which git does not ignore); elsewhere (Linux, macOS) it stays case-sensitive. `tests/test_hook_paths.py` checks both.
+
 | Event | Script | Does |
 |---|---|---|
 | `PreToolUse` `Edit\|Write` | `protect-migrations.sh` | Exit 2 when the target is an existing file in `backend/src/main/resources/db/migration/`; a new file is allowed |
