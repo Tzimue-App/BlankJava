@@ -295,10 +295,11 @@ case "$tool" in
             k=$((k + 1))
           done
           # jq modules (import, include) load files that the path check cannot see; env and $ENV
-          # print the process environment (outside string literals: ."env" and .env are keys). Only
-          # the filter is checked when it is known; otherwise every argument is.
+          # print the process environment (outside string literals: ."env" and .env are keys; jq 1.6
+          # also reads `$ ENV`, with blanks after the `$`). Only the filter is checked when it is
+          # known; otherwise every argument is.
           if [ "$filter_k" -gt 0 ]; then kw=("${w[filter_k]}"); else kw=("${w[@]:1}"); fi
-          env_re='((^|[^A-Za-z0-9_$.]|\.\.)env|[$]ENV)([^A-Za-z0-9_]|$)'
+          env_re='((^|[^A-Za-z0-9_$.]|\.\.)env|[$][[:space:]]*ENV)([^A-Za-z0-9_]|$)'
           for a in "${kw[@]}"; do
             [[ "$a" =~ (^|[^A-Za-z0-9_$])(import|include)([^A-Za-z0-9_]|$) ]] && block "jq import and include are refused."
             jq_code "$a"
