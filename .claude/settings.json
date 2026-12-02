@@ -214,6 +214,8 @@
       "Bash(*gh*api*mergePullRequest*)",
       "Bash(*gh*api*enablePullRequestAutoMerge*)",
       "Bash(*gh*api*enqueuePullRequest*)",
+      "Bash(*gh*alias set*)",
+      "Bash(*gh*alias import*)",
       "PowerShell(*gh*pr merge*)",
       "PowerShell(*gh*pr -R* merge)",
       "PowerShell(*gh*pr -R* merge *)",
@@ -224,7 +226,9 @@
       "PowerShell(*gh*api*mergeBranch*)",
       "PowerShell(*gh*api*mergePullRequest*)",
       "PowerShell(*gh*api*enablePullRequestAutoMerge*)",
-      "PowerShell(*gh*api*enqueuePullRequest*)"
+      "PowerShell(*gh*api*enqueuePullRequest*)",
+      "PowerShell(*gh*alias set*)",
+      "PowerShell(*gh*alias import*)"
     ]
   },
   "hooks": {
