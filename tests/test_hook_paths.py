@@ -18,6 +18,7 @@ import unittest
 
 from tests.test_audit_write_guard import BASH, GUARD, HOOKS, ROOT
 
+LIB = os.path.join(HOOKS, "lib.sh")
 PROTECT = os.path.join(HOOKS, "protect-migrations.sh")
 FORMAT = os.path.join(HOOKS, "format-frontend.sh")
 MIGRATIONS = "backend/src/main/resources/db/migration"
@@ -52,6 +53,18 @@ def run_hook(hook, file_path, root=ROOT, path=None, tool="Edit"):
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def relative_target(file_path, root=ROOT, path=None):
+    """What relative_target (lib.sh) returns for file_path."""
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=root)
+    if path is not None:
+        env["PATH"] = path
+    proc = subprocess.run(
+        [BASH, "-c", '. "$1" && relative_target "$2"', "bash", LIB.replace("\\", "/"), file_path],
+        capture_output=True, text=True, encoding="utf-8", env=env, cwd=ROOT,
+    )
+    return proc.stdout
+
+
 def migration_path(root=ROOT, folder=MIGRATIONS, name=MIGRATION):
     return os.path.join(root, *folder.split("/"), name)
 
@@ -61,6 +74,9 @@ class HookTest(unittest.TestCase):
 
     def run_hook(self, hook, file_path, root=ROOT, tool="Edit"):
         return run_hook(hook, file_path, root=root, path=self.path, tool=tool)
+
+    def relative_target(self, file_path, root=ROOT):
+        return relative_target(file_path, root=root, path=self.path)
 
     def assert_guard_allows(self, file_path, root=ROOT):
         code, out, err = self.run_hook(GUARD, file_path, root=root, tool="Write")
@@ -90,6 +106,41 @@ class WindowsCaseInsensitiveTest(HookTest):
                 code, _, err = self.run_hook(PROTECT, path, root=root)
                 self.assertEqual(code, 2, f"{path}: {err}")
                 self.assertIn("existing Flyway migration", err)
+
+    def test_block_message_keeps_the_name_as_given(self):
+        code, _, err = self.run_hook(PROTECT, migration_path(root=ROOT.lower()))
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"{MIGRATION} is an existing Flyway migration", err)
+
+    def test_relative_path_keeps_its_original_case(self):
+        for path, root, expected in (
+            (os.path.join(ROOT.lower(), "Backend", "Src", "V1__X.sql"), ROOT, "Backend/Src/V1__X.sql"),
+            (os.path.join(ROOT, "Backend", "Src", "V1__X.sql"), ROOT.swapcase(), "Backend/Src/V1__X.sql"),
+            (os.path.join(ROOT.upper(), ".Audits", "Claude-Env", "x.MD"), ROOT, ".Audits/Claude-Env/x.MD"),
+        ):
+            with self.subTest(path=path, root=root):
+                self.assertEqual(self.relative_target(path, root=root), expected)
+
+    def test_existing_migration_in_a_case_sensitive_folder_is_blocked(self):
+        """A folder with NTFS case sensitivity on: the hook must look for the file in its exact case."""
+        root = tempfile.mkdtemp(prefix="hook-case-sensitive-")
+        try:
+            proc = subprocess.run(
+                ["fsutil", "file", "setCaseSensitiveInfo", root, "enable"], capture_output=True, text=True
+            )
+            if proc.returncode != 0:
+                self.skipTest(f"cannot enable case sensitivity (admin or WSL needed): {proc.stdout.strip()}")
+            target = migration_path(root=root)
+            os.makedirs(os.path.dirname(target))
+            with open(target, "w", encoding="utf-8") as f:
+                f.write("-- applied\n")
+            if os.path.exists(migration_path(root=root, name=MIGRATION.lower())):
+                self.skipTest("the folder did not become case-sensitive")
+            code, _, err = self.run_hook(PROTECT, target, root=root)
+            self.assertEqual(code, 2, err)
+            self.assertIn(f"{MIGRATION} is an existing Flyway migration", err)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
     def test_new_migration_is_allowed_in_any_case(self):
         for path in (
@@ -169,6 +220,11 @@ class CaseSensitiveWithoutCygpathTest(HookTest):
     def test_existing_migration_with_the_exact_case_is_blocked(self):
         code, _, err = self.run_hook(PROTECT, migration_path())
         self.assertEqual(code, 2, err)
+        self.assertIn(f"{MIGRATION} is an existing Flyway migration", err)
+
+    def test_relative_path_is_kept_as_is(self):
+        path = os.path.join(ROOT, "Backend", "Src", "V1__X.sql")
+        self.assertEqual(self.relative_target(path), "Backend/Src/V1__X.sql")
 
     def test_matching_stays_case_sensitive(self):
         self.assertEqual(

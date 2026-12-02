@@ -219,7 +219,7 @@ case "$tool" in
     file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
     [ -n "$file" ] || block "no target path."
     rel="$(relative_target "$file")"
-    case "$rel" in
+    case "$(path_key "$rel")" in
       *..*) block "'..' in the path is refused: $rel" ;;
       .audits/claude-env/?*) allow "write inside .audits/claude-env/" ;;
       *) block "writes are limited to .audits/claude-env/ (target: $rel)." ;;
