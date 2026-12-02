@@ -16,6 +16,8 @@ project_root() {
 # Path of the file the tool targets, relative to the project root when inside it.
 # Windows paths are converted, then ".." segments are resolved (cygpath, else realpath -m, else
 # a path containing ".." is kept as is and left to the caller).
+# On Windows (cygpath available) the file system ignores case: the path is compared and returned in
+# lower case, and callers match lower-case patterns. Elsewhere the comparison stays case-sensitive.
 relative_target() {
   local file="$1" root
   root="$(project_root)"
@@ -23,6 +25,8 @@ relative_target() {
   if command -v cygpath >/dev/null 2>&1; then
     file="$(cygpath -m "$file" 2>/dev/null || printf '%s' "$file")"
     root="$(cygpath -m "$root" 2>/dev/null || printf '%s' "$root")"
+    file="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
+    root="$(printf '%s' "$root" | tr '[:upper:]' '[:lower:]')"
   elif command -v realpath >/dev/null 2>&1; then
     file="$(realpath -m -- "$file" 2>/dev/null || printf '%s' "$file")"
     root="$(realpath -m -- "$root" 2>/dev/null || printf '%s' "$root")"
