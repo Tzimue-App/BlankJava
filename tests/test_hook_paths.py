@@ -198,6 +198,9 @@ class CaseSensitiveWithoutCygpathTest(HookTest):
 
     @classmethod
     def setUpClass(cls):
+        missing = [tool for tool in TOOLS if bash_command(tool) is None]
+        if missing:
+            raise unittest.SkipTest(f"bash does not find {', '.join(missing)}")
         cls.path = tempfile.mkdtemp(prefix="hook-path-")
         for tool in TOOLS:
             wrapper = os.path.join(cls.path, tool)
