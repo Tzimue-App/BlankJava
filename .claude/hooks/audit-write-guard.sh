@@ -4,7 +4,8 @@
 #   Write|Edit : only inside <project root>/.audits/claude-env/
 #   Bash       : read-only allowlist, no redirection, no chaining (pipes only between allowed
 #                commands), no argument naming a file of the Read deny rules of .claude/settings.json,
-#                no path outside the project root
+#                no path outside the project root (a textual check: symlinks and junctions are not
+#                followed)
 #   Agent|Task : only the claude-env-analyst subagent (`Agent(name)` restrictions are ignored in
 #                subagent frontmatter, so this hook is what enforces it)
 # Allowed calls answer with an explicit "allow" so a background run does not stop on a prompt.
@@ -25,8 +26,9 @@ allow() {
   exit 0
 }
 
-# long_opt <word> <option>: true when <word> is the long <option> or a prefix of it (git, jq and wc
-# accept a unique prefix; from `--x`, `=value` stripped).
+# long_opt <word> <option>: true when <word> is the long <option> or a prefix of it (git and wc
+# accept a unique prefix; jq does not, so its --from-file prefix refusal is a precaution; from `--x`,
+# `=value` stripped).
 long_opt() { [[ "$1" == --?* && "$2" == "${1%%=*}"* ]]; }
 
 # ignored_listing: for git status and ls-files, refuses `--ignored` and its prefixes. Reads `w`.
