@@ -219,7 +219,8 @@ case "$tool" in
     file="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
     [ -n "$file" ] || block "no target path."
     rel="$(relative_target "$file")"
-    case "$(path_key "$rel")" in
+    # Own folder in its exact case: in a case-sensitive root, .Audits/ is another folder, not git-ignored.
+    case "$rel" in
       *..*) block "'..' in the path is refused: $rel" ;;
       .audits/claude-env/?*) allow "write inside .audits/claude-env/" ;;
       *) block "writes are limited to .audits/claude-env/ (target: $rel)." ;;

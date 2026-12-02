@@ -155,7 +155,6 @@ class WindowsCaseInsensitiveTest(HookTest):
         for path in (
             os.path.join(ROOT.lower(), ".audits", "claude-env", "x.md"),
             os.path.join(ROOT.upper(), ".audits", "claude-env", "x.md"),
-            os.path.join(ROOT, ".Audits", "Claude-Env", "x.md"),
         ):
             with self.subTest(path=path):
                 self.assert_guard_allows(path)
@@ -164,6 +163,7 @@ class WindowsCaseInsensitiveTest(HookTest):
         for path in (
             os.path.join(ROOT.lower(), "src", "x.txt"),
             os.path.join(ROOT.upper(), ".audits", "x.md"),
+            os.path.join(ROOT, ".Audits", "Claude-Env", "x.md"),
             os.path.join(ROOT.upper(), ".audits", "claude-env", "..", "..", "x.md"),
             os.path.join(ROOT.lower() + "-other", ".audits", "claude-env", "x.md"),
         ):

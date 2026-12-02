@@ -27,7 +27,8 @@ path_key() {
 # Windows paths are converted, then ".." segments are resolved (cygpath, else realpath -m, else
 # a path containing ".." is kept as is and left to the caller).
 # The root prefix is compared on path_key, so it ignores case on Windows only; callers match the
-# result with path_key too, and use it as is to reach the file (a case-sensitive folder stays exact).
+# result with path_key to ignore case too (or as is, to match the exact case), and use it as is to
+# reach the file (a case-sensitive folder stays exact).
 relative_target() {
   local file="$1" root
   root="$(project_root)"
