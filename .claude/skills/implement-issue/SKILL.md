@@ -108,7 +108,7 @@ Not verified: <criterion> — <check>, ...
 - On the pull request (or, before a pull request exists, on the sub-issue): a comment with the marker, the question, the options, what each changes, and your recommendation; add the `need-manual` label.
 - In the terminal: the same question and the link, then stop.
 
-**Resume.** On **waiting for the person**, read the comments without the marker posted after the question (`gh pr view <pr> --json comments`, or `gh issue view <n> --json comments`). No answer: stop again and say so. An answer: remove the label, pass the answer to `implementer` (or apply it to the triage), and continue.
+**Resume.** On **waiting for the person**, read the comments without the marker posted after the question (`gh pr view <pr> --json comments`, or `gh issue view <n> --json comments`). No answer: stop again and say so. An answer: when it decides a finding of a round comment, first edit that finding's decision in the round comment to the answer, with its link (e.g. `fix (answer: <link>)`; `gh api -X PATCH` as in step 4.6), so that the resume rules see it; then remove the label, pass the answer to `implementer` (or apply it to the triage), and continue.
 
 ## 7. Final stage: the issue pull request
 
