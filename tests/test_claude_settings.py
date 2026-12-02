@@ -1,6 +1,7 @@
 """
 Checks of .claude/settings.json: valid JSON, the secret file deny rules kept (issue #118),
-every spelling of a pull request merge denied (issue #119).
+every spelling of a pull request merge denied (issue #119), creating or importing a gh alias
+denied (issue #152).
 
 Run from the repository root:
     python -m pytest tests/
@@ -260,6 +261,25 @@ class SettingsTest(unittest.TestCase):
                 with self.subTest(tool=tool, command=command):
                     self.assertTrue(any(r.match(command) for r in rules))
 
+    def test_creating_or_importing_a_gh_alias_denied(self):
+        commands = [
+            "gh alias set pm 'pr merge'",
+            "gh alias set --shell x 'gh pr merge 1'",
+            "gh alias set co 'pr checkout'",
+            "gh alias import aliases.yml",
+            "gh alias import -",
+            "GH_REPO=o/r gh alias set pm 'pr merge'",
+            "gh.exe alias set pm 'pr merge'",
+            "& gh alias set pm 'pr merge'",
+            "& gh alias import aliases.yml",
+        ]
+        # Case-sensitive is the strict direction for a deny, as for the merge rules
+        for tool in ("Bash", "PowerShell"):
+            rules = self.merge_rules(tool, ignore_case=False)
+            for command in commands:
+                with self.subTest(tool=tool, command=command):
+                    self.assertTrue(any(r.match(command) for r in rules))
+
     def test_upper_case_gh_denied_when_case_is_folded(self):
         # Windows runs GH.exe for `GH`; denied only if the matcher folds case (not checked for Bash)
         for tool in ("Bash", "PowerShell"):
@@ -294,6 +314,8 @@ class SettingsTest(unittest.TestCase):
             "gh pr create --base v0.2.1-a --head chore/119-deny-pr-merge-variants --title \"x\"",
             "python bump_version.py --check origin/v0.2.1-a --head-ref chore/119-deny-pr-merge-variants",
             "git push -u origin chore/119-deny-pr-merge-variants",
+            "gh alias list",
+            "gh alias delete co",
         ]
         # Every Bash / PowerShell deny rule, secret file rules included, not only the merge rules
         for tool in ("Bash", "PowerShell"):
