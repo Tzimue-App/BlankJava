@@ -126,6 +126,14 @@ class SettingsTest(unittest.TestCase):
     def merge_rules(self, tool, ignore_case):
         return [command_regex(glob, ignore_case) for glob in self.merge_globs(tool)]
 
+    def assert_gh_rules_deny(self, commands):
+        # Case-sensitive is the strict direction for a deny: a case-folded matcher denies at least as much
+        for tool in ("Bash", "PowerShell"):
+            rules = self.merge_rules(tool, ignore_case=False)
+            for command in commands:
+                with self.subTest(tool=tool, command=command):
+                    self.assertTrue(any(r.match(command) for r in rules))
+
     def path_denied(self, tool, path, ignore_case=True):
         return any(path_regex(glob, ignore_case).match(path) for glob in self.secret_globs(tool))
 
@@ -254,12 +262,7 @@ class SettingsTest(unittest.TestCase):
             "gh api graphql -f query='mutation { mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"f\"}) { clientMutationId } }'",
             "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
         ]
-        # Case-sensitive is the strict direction for a deny: a case-folded matcher denies at least as much
-        for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=False)
-            for command in commands:
-                with self.subTest(tool=tool, command=command):
-                    self.assertTrue(any(r.match(command) for r in rules))
+        self.assert_gh_rules_deny(commands)
 
     def test_creating_or_importing_a_gh_alias_denied(self):
         commands = [
@@ -273,12 +276,7 @@ class SettingsTest(unittest.TestCase):
             "& gh alias set pm 'pr merge'",
             "& gh alias import aliases.yml",
         ]
-        # Case-sensitive is the strict direction for a deny, as for the merge rules
-        for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=False)
-            for command in commands:
-                with self.subTest(tool=tool, command=command):
-                    self.assertTrue(any(r.match(command) for r in rules))
+        self.assert_gh_rules_deny(commands)
 
     def test_upper_case_gh_denied_when_case_is_folded(self):
         # Windows runs GH.exe for `GH`; denied only if the matcher folds case (not checked for Bash)
