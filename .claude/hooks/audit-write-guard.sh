@@ -380,6 +380,13 @@ case "$tool" in
     for ((k = 0; k < ${#words[@]}; k++)); do
       [[ " ${exempt[*]} " == *" $k "* ]] || checked+=("${words[k]}")
     done
+    # The path check also reads each word from after each of its `=` and `:` (`--opt=path`,
+    # `HEAD:path`), which is quadratic in their number: cap the total, as for the short options.
+    seps=0
+    for a in "${checked[@]}"; do
+      t="${a//[^=:]/}"; seps=$((seps + ${#t}))
+    done
+    [ "$seps" -le 64 ] || block "more than 64 '=' and ':' in all the checked arguments are refused (a jq filter is not counted)."
     # One word per line on stdin (a word has no newline: multi-line commands are refused above).
     root="$(project_root)"
     found="$(printf '%s\n' "${checked[@]}" \

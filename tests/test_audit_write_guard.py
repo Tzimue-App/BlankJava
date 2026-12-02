@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 from tests.test_claude_settings import DENIED_PATHS, ENV_VARIANTS, load_settings, path_regex
@@ -366,6 +367,29 @@ class AuditGuardTest(unittest.TestCase):
                 " ".join(["ls"] + ["-" + "a" * 20] * 4),
             ),
             allowed=("head -n 50 README.md", "ls -" + "a" * 63, "ls -la -h -t"),
+        )
+
+    def test_155_r1_2_many_equals_and_colons_are_blocked_before_the_timeout(self):
+        # 1000 `a=` pairs took 11 s, past the 10 s hook timeout, and a timed-out hook lets the call through.
+        blocked = (
+            "jq --arg k '" + "a=" * 1000 + "' . ~/.ssh/id",
+            "jq --arg k '" + "a:" * 1000 + "' . README.md",
+            "head -n 5 README.md " + " ".join(["a=b:c"] * 33),
+            "git show HEAD:" + "a=" * 64 + " README.md",
+        )
+        for command in blocked:
+            with self.subTest(command=command):
+                start = time.monotonic()
+                self.assert_blocked(bash_input(command), text="'=' and ':'")
+                self.assertLess(time.monotonic() - start, 5, command)
+        self.assert_all(
+            allowed=(
+                "git log -n 5 --format=%h:%s:%an:%ad --date=format:%Y-%m-%d",
+                "date '+%Y-%m-%d %H:%M:%S'",
+                "git show HEAD:README.md",
+                "jq --arg k '" + "a=" * 32 + "' . README.md",
+                "jq -r '{a: .a, b: .b, c: .c, " + ", ".join(f"k{i}: .k{i}" for i in range(70)) + "}' f.json",
+            ),
         )
 
     def test_r3_6_git_status_ignore_submodules_is_allowed(self):
