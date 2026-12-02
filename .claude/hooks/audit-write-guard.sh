@@ -3,7 +3,9 @@
 # runs while that subagent is active). Needs bash and jq. Fails closed: any doubt blocks (exit 2).
 #   Write|Edit : only inside <project root>/.audits/claude-env/
 #   Bash       : read-only allowlist, no redirection, no chaining (pipes only between allowed
-#                commands), no argument naming a file of the Read deny rules of .claude/settings.json
+#                commands), no argument naming a file of the Read deny rules of .claude/settings.json,
+#                no path outside the project root (a textual check: symlinks and junctions are not
+#                followed)
 #   Agent|Task : only the claude-env-analyst subagent (`Agent(name)` restrictions are ignored in
 #                subagent frontmatter, so this hook is what enforces it)
 # Allowed calls answer with an explicit "allow" so a background run does not stop on a prompt.
@@ -24,15 +26,53 @@ allow() {
   exit 0
 }
 
-# ignored_listing: for git status and ls-files, refuses `--ignored` and its prefixes (git accepts a
-# unique prefix; from `--i`, `=value` stripped). Reads `w`.
+# long_opt <word> <option>: true when <word> is the long <option> or a prefix of it (git and wc
+# accept a unique prefix; jq does not, so its --from-file prefix refusal is a precaution; from `--x`,
+# `=value` stripped).
+long_opt() { [[ "$1" == --?* && "$2" == "${1%%=*}"* ]]; }
+
+# ignored_listing: for git status and ls-files, refuses `--ignored` and its prefixes. Reads `w`.
 ignored_listing() {
   local a
   for a in "${w[@]:2}"; do
-    [[ "$a" == --?* && "--ignored" == "${a%%=*}"* ]] \
-      && block "git option '$a' refused (it lists the ignored secret files)."
+    long_opt "$a" --ignored && block "git option '$a' refused (it lists the ignored secret files)."
   done
   return 0
+}
+
+# jq_code <filter>: sets `code` to the jq filter with the text of its string literals blanked, so a
+# key like ."env" is not read as a builtin. Interpolations (`"\(env)"`) stay code, nested strings
+# included; from a comment (`#`) on, everything is kept (fail closed).
+jq_code() {
+  local s="$1" n=${#1} i c mode=code depth=0 stack=()
+  code=""
+  for ((i = 0; i < n; i++)); do
+    c="${s:i:1}"
+    if [ "$mode" = code ]; then
+      case "$c" in
+        '"') mode=str; code+=" " ;;
+        '#') code+="${s:i}"; break ;;
+        '(') depth=$((depth + 1)); code+="$c" ;;
+        ')')
+          if [ "$depth" -eq 0 ] && [ "${#stack[@]}" -gt 0 ]; then
+            depth="${stack[${#stack[@]} - 1]}"; unset 'stack[${#stack[@]}-1]'; mode=str; code+=" "
+          else
+            depth=$((depth - 1)); code+="$c"
+          fi
+          ;;
+        *) code+="$c" ;;
+      esac
+    else
+      code+=" "
+      case "$c" in
+        '"') mode=code ;;
+        '\')
+          if [ "${s:i+1:1}" = '(' ]; then stack+=("$depth"); depth=0; mode=code; fi
+          i=$((i + 1))
+          ;;
+      esac
+    fi
+  done
 }
 
 # tokenize <command>: splits a one-line command into the words bash would see after quote removal,
@@ -94,20 +134,39 @@ def resolve:
       elif $s == ".." then (if length > 0 and .[-1] != ".." then .[:-1] else . + [$s] end)
       else . + [$s] end)
   | join("/");
+def drive_colon($t; $i): $i >= 1 and ($t[$i - 1:$i] | test("^[A-Za-z]$"))
+  and ($i == 1 or ($t[$i - 2:$i - 1] | test("^[=:]$")));
+# candidates($drive): the word whole, from after every `:` or `=` (`HEAD:path`, `--opt=path`) and,
+# for a short option (`-f.env`), from after every character of it. With $drive, the `:` of a drive
+# (`C:/x`, `--a=C:/x`) does not start a path.
+def candidates($drive):
+  . as $t
+  | [$t]
+    + [range(0; length) as $i
+        | select($t[$i:$i + 1] == "=" or ($t[$i:$i + 1] == ":" and (($drive and drive_colon($t; $i)) | not)))
+        | $t[$i + 1:]]
+    + (if startswith("-") and (startswith("--") | not) then [range(1; length) as $i | $t[$i:]] else [] end);
 '
 
-# jq program reading one word per line (the hook input as $in) and printing the first one that names
-# a path matched by a `Read(//...)` deny rule of settings.json, the rule's own folder included
-# (`infra/secrets/**` also matches `infra/secrets`).
-# Each word is checked whole, from after every `:` or `=` (`HEAD:path`, `--opt=path`) and, for a
-# short option (`-f.env`), from after every character of it; with backslashes read as `/`, relative
-# to the hook's cwd, case folded (as the Read rules on Windows). Each path is also checked as Win32
-# opens it: trailing dots and spaces of a folder or file name dropped (`x.pem.`), and each name cut
-# at its first `:` (`x.pem:stream`); then `.` and `..` are resolved. Fails when settings.json has no
-# such rule. Glob to regex as in tests/test_claude_settings.py: `*` and `?` stay within a folder, a
-# class keeps a leading ^ or ! literal and reads `--` as a range ending at `-`.
+# jq program reading one word per line (the project root as $root, the settings.json content as $s,
+# the hook input as $in). It prints `outside<TAB><word>` for the first word naming a path outside the
+# project root; when there is none, `denied<TAB><word>` for the first word naming a path matched by a
+# `Read(//...)` deny rule of settings.json; otherwise nothing.
+#
+# Outside the root: each word, `candidates(true)`, resolved from the hook's cwd (a word starting with
+# `~` or drive-relative, like `C:x`, counts as outside). `/c/x` is read as `c:/x`; a Windows root
+# compares case folded.
+#
+# Deny rules: the rule's own folder included (`infra/secrets/**` also matches `infra/secrets`). Each
+# word is checked as `candidates(false)`, with backslashes read as `/`, relative to the hook's cwd,
+# case folded (as the Read rules on Windows). Each path is also checked as Win32 opens it: trailing
+# dots and spaces of a folder or file name dropped (`x.pem.`), and each name cut at its first `:`
+# (`x.pem:stream`); then `.` and `..` are resolved. Fails when settings.json has no such rule. Glob
+# to regex as in tests/test_claude_settings.py: `*` and `?` stay within a folder, a class keeps a
+# leading ^ or ! literal and reads `--` as a range ending at `-`.
 # shellcheck disable=SC2016
-secret_match='
+path_checks='
+def winpath: slashes | sub("^/(?<d>[A-Za-z])/"; "\(.d):/");
 def seg_re:
   [scan("\\[[^\\]]*\\]|.")]
   | map(if startswith("[") and length > 1 and endswith("]") then
@@ -126,42 +185,33 @@ def glob_re:
              (if $i > 0 and $p[$i - 1] != "**" then "/" else "" end) + ($p[$i] | seg_re)
            end))
   | "^" + . + "$";
-def candidates:
-  . as $t
-  | [$t]
-    + [range(0; length) as $i | select($t[$i:$i + 1] == ":" or $t[$i:$i + 1] == "=") | $t[$i + 1:]]
-    + (if startswith("-") and (startswith("--") | not) then [range(1; length) as $i | $t[$i:]] else [] end);
 def names(f): split("/") | map(f) | join("/");
 def trimmed: if . == "." or . == ".." then . else sub("[. ]+$"; "") end;
 def win32: [., names(trimmed), names(split(":")[0] // ""), names(split(":")[0] // "" | trimmed)][];
-($s[0].permissions.deny // []
-  | map(select(type == "string" and startswith("Read(//") and endswith(")")) | .[7:-1] | glob_re)) as $res
-| if ($res | length) == 0 then error("no Read(//...) deny rule in .claude/settings.json") else . end
-| ($in.cwd // "" | slashes) as $c
-| first(inputs as $w
-    | $w | candidates[] | slashes
-    | (if test("^(/|~|[A-Za-z]:/)") or $c == "" then . else $c + "/" + . end) | win32 | resolve
-    | . as $p | select(any($res[]; . as $r | $p | test($r; "i")))
-    | $w) // empty
-'
-
-# jq program reading one word per line (the project root as $root, the hook input as $in) and
-# printing the first one that, resolved from the hook's cwd, is outside the project root (a word
-# starting with `~` or drive-relative, like `C:x`, counts as outside). `/c/x` is read as `c:/x`; a Windows root compares case folded.
-# shellcheck disable=SC2016
-outside_root='
-def winpath: slashes | sub("^/(?<d>[A-Za-z])/"; "\(.d):/");
-($root | winpath | resolve) as $r0
-| ($r0 | test("^[A-Za-z]:")) as $win
-| (if $win then $r0 | ascii_downcase else $r0 end) as $r
-| ($in.cwd // $root | winpath) as $c
-| first(inputs as $w
-    | $w | winpath
-    | if startswith("~") or test("^[A-Za-z]:([^/]|$)") then $w
-      else (if test("^(/|[A-Za-z]:/)") then . else $c + "/" + . end) | resolve
-        | (if $win then ascii_downcase else . end)
-        | select(. != $r and (startswith($r + "/") | not)) | $w
-      end) // empty
+[inputs] as $ws
+| (($root | winpath | resolve) as $r0
+   | ($r0 | test("^[A-Za-z]:")) as $win
+   | (if $win then $r0 | ascii_downcase else $r0 end) as $r
+   | ($in.cwd // $root | winpath) as $c
+   | first($ws[] as $w
+       | $w | candidates(true)[] | winpath
+       | if startswith("~") or test("^[A-Za-z]:([^/]|$)") then "outside\t" + $w
+         else (if test("^(/|[A-Za-z]:/)") then . else $c + "/" + . end) | resolve
+           | (if $win then ascii_downcase else . end)
+           | select(. != $r and (startswith($r + "/") | not)) | "outside\t" + $w
+         end) // "") as $outside
+| if $outside != "" then $outside
+  else
+    ($s[0].permissions.deny // []
+      | map(select(type == "string" and startswith("Read(//") and endswith(")")) | .[7:-1] | glob_re)) as $res
+    | if ($res | length) == 0 then error("no Read(//...) deny rule in .claude/settings.json") else . end
+    | ($in.cwd // "" | slashes) as $c
+    | first($ws[] as $w
+        | $w | candidates(false)[] | slashes
+        | (if test("^(/|~|[A-Za-z]:/)") or $c == "" then . else $c + "/" + . end) | win32 | resolve
+        | . as $p | select(any($res[]; . as $r | $p | test($r; "i")))
+        | "denied\t" + $w) // empty
+  end
 '
 
 case "$tool" in
@@ -196,7 +246,7 @@ case "$tool" in
       [[ "$a" == -* && "$a" != --* ]] && short=$((short + ${#a}))
     done
     [ "$short" -le 64 ] || block "short options over 64 characters in all are refused."
-    exempt=() diff_words=()
+    exempt=()
     # Every pipe segment must be an allowed read-only command.
     for ((s = 0; s + 1 < ${#seg_start[@]}; s++)); do
       w=("${words[@]:seg_start[s]:seg_start[s + 1] - seg_start[s]}")
@@ -212,7 +262,7 @@ case "$tool" in
         wc)
           # --files0-from (or a prefix of it, from `--f`) reads file names the path check never sees.
           for a in "${w[@]:1}"; do
-            [[ "$a" == --?* && "--files0-from" == "${a%%=*}"* ]] && block "wc option '$a' refused (it reads a list of file names)."
+            long_opt "$a" --files0-from && block "wc option '$a' refused (it reads a list of file names)."
           done
           ;;
         ls)
@@ -222,15 +272,14 @@ case "$tool" in
           done
           ;;
         jq)
-          from_file=0 filter_k=0
+          filter_k=0
           for a in "${w[@]:1}"; do
             case "$a" in -L* | --library-path*) block "jq option '$a' refused." ;; esac
-            [[ "$a" == --from-file || "$a" =~ ^-[^-]*f ]] && from_file=1
           done
           # The filter is the first argument that is neither an option nor an option's value. It is
           # left out of the path check (`jq .env f.json`) only when every option before it is known.
           k=1
-          while [ "$from_file" = 0 ] && [ "$k" -lt "${#w[@]}" ]; do
+          while [ "$k" -lt "${#w[@]}" ]; do
             a="${w[k]}"
             case "$a" in
               --arg | --argjson | --slurpfile | --rawfile) k=$((k + 3)); continue ;;
@@ -239,16 +288,33 @@ case "$tool" in
                 --join-output | --ascii-output | --sort-keys | --color-output | --monochrome-output | \
                 --unbuffered | --exit-status | --seq | --stream | --stream-errors | --tab | --binary | \
                 --args | --jsonargs) ;;
+              # A word with no letter or `-` after its `-` is no option: jq reads it as the filter.
+              -[!A-Za-z-]*) exempt+=($((seg_start[s] + k))); filter_k=$k; break ;;
               -*) [[ "$a" =~ ^-[nrjascCMSeRhV]+$ ]] || break ;;
               *) exempt+=($((seg_start[s] + k))); filter_k=$k; break ;;
             esac
             k=$((k + 1))
           done
-          # jq modules (import, include) load files that the path check cannot see. Only the filter
-          # is checked when it is known; otherwise (or with -f) every argument is.
+          # -f (glued short options included) and --from-file read the program from a file. jq parses
+          # options anywhere, so every word but the filter is checked (`-.foo` is a filter, not -f);
+          # when the filter is unknown, every word is.
+          for ((k = 1; k < ${#w[@]}; k++)); do
+            [ "$k" -eq "$filter_k" ] && continue
+            a="${w[k]}"
+            [[ "$a" =~ ^-[^-]*f ]] || long_opt "$a" --from-file \
+              && block "jq option '$a' refused (-f and --from-file read the program from a file)."
+          done
+          # jq modules (import, include) load files that the path check cannot see; env and $ENV
+          # print the process environment (outside string literals: ."env" and .env are keys; jq 1.6
+          # also reads `$ ENV`, with blanks after the `$`). Only the filter is checked when it is
+          # known; otherwise every argument is.
           if [ "$filter_k" -gt 0 ]; then kw=("${w[filter_k]}"); else kw=("${w[@]:1}"); fi
+          env_re='((^|[^A-Za-z0-9_$.]|\.\.)env|[$][[:space:]]*ENV)([^A-Za-z0-9_]|$)'
           for a in "${kw[@]}"; do
             [[ "$a" =~ (^|[^A-Za-z0-9_$])(import|include)([^A-Za-z0-9_]|$) ]] && block "jq import and include are refused."
+            jq_code "$a"
+            [[ "$code" =~ $env_re ]] \
+              && block "jq env and \$ENV are refused (they print the environment variables)."
           done
           ;;
         claude)
@@ -270,13 +336,13 @@ case "$tool" in
                 && { [ "$after_dd" = 1 ] || [[ "${w[k]}" != -* && "${w[k + 1]}" != -* ]]; }; then
                 block "git diff with exactly two revisions or paths is refused (implicit --no-index): write 'git diff a..b' or 'git diff a b --'."
               fi
-              # Second layer: every path word must stay inside the project, with no `..` segment.
+              # Second layer: no path word may have a `..` segment (the path check below also keeps
+              # every word inside the project).
               after_dd=0
               for a in "${w[@]:2}"; do
                 if [ "$after_dd" = 0 ] && [ "$a" = -- ]; then after_dd=1; continue; fi
                 [ "$after_dd" = 1 ] || [[ "$a" != -* ]] || continue
                 [[ "/${a//\\//}/" == */../* ]] && block "git diff: '$a' has a '..' segment."
-                diff_words+=("$a")
               done
               ;;
             ls-files)
@@ -284,8 +350,14 @@ case "$tool" in
               exclude_standard=0 others=0
               for a in "${w[@]:2}"; do
                 [[ "$a" =~ ^-[^-]*i ]] && block "git ls-files -i is refused (it lists the ignored secret files)."
+                # Exclude patterns ('!secrets') can re-include ignored files: only --exclude-standard.
+                # Short options glued (`-x!p`, `-ox`), `=value` and prefixes of the long ones (git
+                # accepts a unique prefix) are all refused.
+                [[ "$a" =~ ^-[^-]*[xX] ]] || long_opt "$a" --exclude || long_opt "$a" --exclude-from \
+                  || long_opt "$a" --exclude-per-directory \
+                  && block "git ls-files option '$a' refused (exclude patterns can list ignored files)."
                 [ "$a" = --exclude-standard ] && exclude_standard=1
-                [[ "$a" =~ ^-[^-]*o || ( "$a" == --?* && "--others" == "${a%%=*}"* ) ]] && others=1
+                { [[ "$a" =~ ^-[^-]*o ]] || long_opt "$a" --others; } && others=1
               done
               [ "$others" = 0 ] || [ "$exclude_standard" = 1 ] \
                 || block "git ls-files -o is refused without --exclude-standard (it lists the ignored secret files)."
@@ -312,20 +384,31 @@ case "$tool" in
         *) block "command '${w[0]}' is not in the read-only list (ls, wc, head, tail, pwd, date, jq, claude --version, git status|log|diff|show|ls-files|rev-parse|check-ignore|branch listing)." ;;
       esac
     done
-    if [ "${#diff_words[@]}" -gt 0 ]; then
-      outside="$(printf '%s\n' "${diff_words[@]}" | jq -nRr --arg root "$(project_root)" --argjson in "$input" "$jq_defs$outside_root" 2>/dev/null)" \
-        || block "cannot check the git diff paths."
-      [ -z "$outside" ] || block "git diff: '$outside' is outside the project (implicit --no-index)."
-    fi
-    # No word may name a secret file: the Read deny rules do not cover Bash.
+    # No word may name a path outside the project root (`~/…`, another drive, an absolute path, `..`),
+    # nor a secret file (the Read deny rules do not cover Bash).
     checked=()
     for ((k = 0; k < ${#words[@]}; k++)); do
       [[ " ${exempt[*]} " == *" $k "* ]] || checked+=("${words[k]}")
     done
+    # The path check also reads each word from after each of its `=` and `:` (`--opt=path`,
+    # `HEAD:path`), which is quadratic in their number: cap the total, as for the short options.
+    seps=0
+    for a in "${checked[@]}"; do
+      t="${a//[^=:]/}"; seps=$((seps + ${#t}))
+    done
+    [ "$seps" -le 64 ] || block "more than 64 '=' and ':' in all the checked arguments are refused (a jq filter is not counted)."
     # One word per line on stdin (a word has no newline: multi-line commands are refused above).
-    denied="$(printf '%s\n' "${checked[@]}" | jq -nRr --slurpfile s "$hook_dir/../settings.json" --argjson in "$input" "$jq_defs$secret_match" 2>/dev/null)" \
-      || block "cannot read the Read deny rules of .claude/settings.json."
-    [ -z "$denied" ] || block "'$denied' names a file protected by the Read deny rules of .claude/settings.json."
+    root="$(project_root)"
+    found="$(printf '%s\n' "${checked[@]}" \
+      | jq -nRr --arg root "$root" --slurpfile s "$hook_dir/../settings.json" --argjson in "$input" \
+        "$jq_defs$path_checks" 2>/dev/null)" \
+      || block "cannot check the paths against the project root and the Read deny rules of .claude/settings.json."
+    case "$found" in
+      "") ;;
+      outside$'\t'*) block "'${found#outside$'\t'}' names a path outside the project: every path must stay inside the repository." ;;
+      denied$'\t'*) block "'${found#denied$'\t'}' names a file protected by the Read deny rules of .claude/settings.json." ;;
+      *) block "unexpected output of the path check." ;;
+    esac
     allow "read-only command"
     ;;
 
