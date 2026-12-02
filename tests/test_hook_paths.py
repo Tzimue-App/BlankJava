@@ -179,6 +179,8 @@ class WindowsCaseInsensitiveTest(HookTest):
         folder = os.path.join(ROOT, "frontend", "projects", "web", "src", "app")
         name = "zz-Hook-Case-Probe.ts"
         real = os.path.join(folder, name)
+        if os.path.exists(real):  # left by an interrupted run
+            os.remove(real)
         with open(real, "w", encoding="utf-8", newline="\n") as f:
             f.write('const  probe  =  "x"\n')
         try:
