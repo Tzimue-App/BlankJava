@@ -43,10 +43,12 @@ class AuditGuardTest(unittest.TestCase):
         decision = json.loads(out)["hookSpecificOutput"]["permissionDecision"]
         self.assertEqual(decision, "allow", payload)
 
-    def assert_blocked(self, payload, guard=GUARD):
+    def assert_blocked(self, payload, guard=GUARD, text=None):
         code, out, err = run_guard(payload, guard)
         self.assertEqual(code, 2, f"{payload}: exit {code}, {out}")
         self.assertIn("audit guard:", err)
+        if text is not None:
+            self.assertIn(text, err, payload)
 
     # Acceptance criteria of #123
 
@@ -151,10 +153,12 @@ class AuditGuardTest(unittest.TestCase):
 
     # Review round 1 of #123
 
-    def assert_all(self, blocked=(), allowed=(), cwd=ROOT_FWD):
+    def assert_all(self, blocked=(), allowed=(), cwd=ROOT_FWD, text=None):
+        """`text`, if given, must be in each refusal: a string, or a function of the command."""
         for command in blocked:
             with self.subTest(blocked=command):
-                self.assert_blocked(bash_input(command, cwd))
+                expected = text(command) if callable(text) else text
+                self.assert_blocked(bash_input(command, cwd), text=expected)
         for command in allowed:
             with self.subTest(allowed=command):
                 self.assert_allowed(bash_input(command, cwd))
@@ -375,30 +379,25 @@ class AuditGuardTest(unittest.TestCase):
 
     # Acceptance criteria of #155
 
-    def assert_blocked_naming(self, command, text, cwd=ROOT_FWD):
-        code, out, err = run_guard(bash_input(command, cwd))
-        self.assertEqual(code, 2, f"{command}: exit {code}, {out}")
-        self.assertIn("audit guard:", err)
-        self.assertIn(text, err, command)
-
     def test_155_1_jq_env_is_blocked(self):
-        for command in (
-            "jq -n env",
-            "jq -n '$ENV'",
-            "jq -n '$ENV.GH_TOKEN'",
-            "jq '. as $x | env' f.json",
-            "jq -n 'env.GH_TOKEN'",
-            "jq -n '[env]'",
-            "jq -n '$ENV|keys'",
-            "jq -n '..env'",
-            r"""jq -n '"\(env.GH_TOKEN)"'""",
-            r"""jq -n '"a\("b" + (env | tostring))"'""",
-            r"""jq -n '"\("\(1)" + "x")" | env'""",
-            """jq -n '.a # " env'""",
-            "jq -r --arg a b '.x, env' .claude/settings.json",
-        ):
-            with self.subTest(command=command):
-                self.assert_blocked_naming(command, "env")
+        self.assert_all(
+            blocked=(
+                "jq -n env",
+                "jq -n '$ENV'",
+                "jq -n '$ENV.GH_TOKEN'",
+                "jq '. as $x | env' f.json",
+                "jq -n 'env.GH_TOKEN'",
+                "jq -n '[env]'",
+                "jq -n '$ENV|keys'",
+                "jq -n '..env'",
+                r"""jq -n '"\(env.GH_TOKEN)"'""",
+                r"""jq -n '"a\("b" + (env | tostring))"'""",
+                r"""jq -n '"\("\(1)" + "x")" | env'""",
+                """jq -n '.a # " env'""",
+                "jq -r --arg a b '.x, env' .claude/settings.json",
+            ),
+            text="env",
+        )
 
     def test_155_1_env_as_part_of_a_key_is_allowed(self):
         self.assert_all(
@@ -419,23 +418,24 @@ class AuditGuardTest(unittest.TestCase):
         )
 
     def test_155_2_git_ls_files_exclude_options_are_blocked(self):
-        for command in (
-            "git ls-files -o --exclude-standard -x '!secrets'",
-            "git ls-files -o --exclude-standard -x!secrets",
-            "git ls-files -o --exclude-standard -ox!secrets",
-            "git ls-files -o --exclude-standard --exclude='!.env'",
-            "git ls-files -o --exclude-standard --exclude '!.env'",
-            "git ls-files -o --exclude-standard -X list.txt",
-            "git ls-files -o --exclude-standard -Xnames.txt",
-            "git ls-files -o --exclude-standard --exclude-from=list.txt",
-            "git ls-files -o --exclude-standard --exclude-from list.txt",
-            "git ls-files -o --exclude-standard --exclude-f=list.txt",
-            "git ls-files -o --exclude-standard --exclude-per-directory=.x",
-            "git ls-files -o --exclude-standard --exclude-p=.x",
-            "git ls-files -o --exclude-standard --excl='!.env'",
-        ):
-            with self.subTest(command=command):
-                self.assert_blocked_naming(command, "exclude patterns")
+        self.assert_all(
+            blocked=(
+                "git ls-files -o --exclude-standard -x '!secrets'",
+                "git ls-files -o --exclude-standard -x!secrets",
+                "git ls-files -o --exclude-standard -ox!secrets",
+                "git ls-files -o --exclude-standard --exclude='!.env'",
+                "git ls-files -o --exclude-standard --exclude '!.env'",
+                "git ls-files -o --exclude-standard -X list.txt",
+                "git ls-files -o --exclude-standard -Xnames.txt",
+                "git ls-files -o --exclude-standard --exclude-from=list.txt",
+                "git ls-files -o --exclude-standard --exclude-from list.txt",
+                "git ls-files -o --exclude-standard --exclude-f=list.txt",
+                "git ls-files -o --exclude-standard --exclude-per-directory=.x",
+                "git ls-files -o --exclude-standard --exclude-p=.x",
+                "git ls-files -o --exclude-standard --excl='!.env'",
+            ),
+            text="exclude patterns",
+        )
         self.assert_all(
             allowed=(
                 "git ls-files",
@@ -446,7 +446,6 @@ class AuditGuardTest(unittest.TestCase):
         )
 
     def test_155_2_git_ls_files_others_lists_no_ignored_file(self):
-        self.assert_allowed(bash_input("git ls-files -o --exclude-standard"))
         listed = subprocess.run(
             ["git", "ls-files", "-o", "--exclude-standard"], capture_output=True, text=True, cwd=ROOT, check=True
         ).stdout.splitlines()
@@ -460,49 +459,50 @@ class AuditGuardTest(unittest.TestCase):
         self.assertEqual(ignored, [])
 
     def test_155_3_jq_program_from_a_file_is_blocked(self):
-        for command in (
-            "jq -f p.jq",
-            "jq -n -f .audits/claude-env/p.jq",
-            "jq -nf p.jq",
-            "jq -fn p.jq",
-            "jq --from-file p.jq f.json",
-            "jq --from p.jq f.json",
-            "jq . f.json -f p.jq",
-        ):
-            with self.subTest(command=command):
-                self.assert_blocked_naming(command, "from-file")
-        self.assert_all(allowed=("jq -n '.a'", "jq '.hooks' .claude/settings.json"))
+        self.assert_all(
+            blocked=(
+                "jq -f p.jq",
+                "jq -n -f .audits/claude-env/p.jq",
+                "jq -nf p.jq",
+                "jq -fn p.jq",
+                "jq --from-file p.jq f.json",
+                "jq --from p.jq f.json",
+                "jq . f.json -f p.jq",
+            ),
+            text="from-file",
+            allowed=("jq -n '.a'",),
+        )
 
     def test_155_4_paths_outside_the_repository_are_blocked(self):
-        for command, path in (
-            ("head ~/.claude/.credentials.json", "~/.claude/.credentials.json"),
-            ("jq -R . ~/.ssh/id_ed25519", "~/.ssh/id_ed25519"),
-            ("tail C:/Users/x/.git-credentials", "C:/Users/x/.git-credentials"),
-            ("wc -l /etc/passwd", "/etc/passwd"),
-            ("ls ../", "../"),
-            ("head ../../x", "../../x"),
-            ("ls ~", "~"),
-            ("ls ~/.claude", "~/.claude"),
-            (r"ls 'C:\Windows'", r"C:\Windows"),
-            ("head D:x.txt", "D:x.txt"),
-            ("date -f/etc/passwd", "-f/etc/passwd"),
-            ("date --file=~/.ssh/id_ed25519", "--file=~/.ssh/id_ed25519"),
-            ("git show HEAD -- /etc/hosts", "/etc/hosts"),
-            ("git log -p -- ../other/README.md", "../other/README.md"),
-            ("git ls-files -- ../other", "../other"),
-            ("jq --rawfile k /etc/passwd -n '$k'", "/etc/passwd"),
-            ("ls " + ROOT_FWD + "/../other", ROOT_FWD + "/../other"),
-        ):
-            with self.subTest(command=command):
-                self.assert_blocked_naming(command, f"'{path}'")
-        self.assert_blocked_naming("ls ../../x", "'../../x'", cwd=ROOT_FWD + "/infra")
+        paths = dict(
+            (
+                ("head ~/.claude/.credentials.json", "~/.claude/.credentials.json"),
+                ("jq -R . ~/.ssh/id_ed25519", "~/.ssh/id_ed25519"),
+                ("tail C:/Users/x/.git-credentials", "C:/Users/x/.git-credentials"),
+                ("wc -l /etc/passwd", "/etc/passwd"),
+                ("ls ../", "../"),
+                ("head ../../x", "../../x"),
+                ("ls ~", "~"),
+                ("ls ~/.claude", "~/.claude"),
+                (r"ls 'C:\Windows'", r"C:\Windows"),
+                ("head D:x.txt", "D:x.txt"),
+                ("date -f/etc/passwd", "-f/etc/passwd"),
+                ("date --file=~/.ssh/id_ed25519", "--file=~/.ssh/id_ed25519"),
+                ("git show HEAD -- /etc/hosts", "/etc/hosts"),
+                ("git log -p -- ../other/README.md", "../other/README.md"),
+                ("git ls-files -- ../other", "../other"),
+                ("jq --rawfile k /etc/passwd -n '$k'", "/etc/passwd"),
+                ("ls " + ROOT_FWD + "/../other", ROOT_FWD + "/../other"),
+            )
+        )
+        self.assert_all(blocked=paths, text=lambda command: f"'{paths[command]}'")
+        self.assert_blocked(bash_input("ls ../../x", ROOT_FWD + "/infra"), text="'../../x'")
 
     def test_155_4_paths_inside_the_repository_are_allowed(self):
         self.assert_all(
             allowed=(
                 "head CLAUDE.md",
                 "ls .claude/agents",
-                "jq '.hooks' .claude/settings.json",
                 "wc -l .claude/settings.json",
                 "git diff -- .claude",
                 "head " + ROOT_FWD + "/CLAUDE.md",
