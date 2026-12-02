@@ -495,10 +495,13 @@ class AuditGuardTest(unittest.TestCase):
                 "jq -fn p.jq",
                 "jq --from-file p.jq f.json",
                 "jq --from p.jq f.json",
+                "jq --from p.jq",
                 "jq . f.json -f p.jq",
+                "jq '-.foo' f.json -f p.jq",
+                "jq -n '-.foo' -nf p.jq",
             ),
             text="from-file",
-            allowed=("jq -n '.a'",),
+            allowed=("jq -n '.a'", "jq -n '-.foo'", "jq '-.files' f.json"),
         )
 
     def test_155_4_paths_outside_the_repository_are_blocked(self):

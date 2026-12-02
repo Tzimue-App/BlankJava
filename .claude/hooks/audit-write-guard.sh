@@ -275,9 +275,6 @@ case "$tool" in
           filter_k=0
           for a in "${w[@]:1}"; do
             case "$a" in -L* | --library-path*) block "jq option '$a' refused." ;; esac
-            # -f (glued short options included) and --from-file read the program from a file.
-            [[ "$a" =~ ^-[^-]*f ]] || long_opt "$a" --from-file \
-              && block "jq option '$a' refused (-f and --from-file read the program from a file)."
           done
           # The filter is the first argument that is neither an option nor an option's value. It is
           # left out of the path check (`jq .env f.json`) only when every option before it is known.
@@ -291,10 +288,21 @@ case "$tool" in
                 --join-output | --ascii-output | --sort-keys | --color-output | --monochrome-output | \
                 --unbuffered | --exit-status | --seq | --stream | --stream-errors | --tab | --binary | \
                 --args | --jsonargs) ;;
+              # A word with no letter or `-` after its `-` is no option: jq reads it as the filter.
+              -[!A-Za-z-]*) exempt+=($((seg_start[s] + k))); filter_k=$k; break ;;
               -*) [[ "$a" =~ ^-[nrjascCMSeRhV]+$ ]] || break ;;
               *) exempt+=($((seg_start[s] + k))); filter_k=$k; break ;;
             esac
             k=$((k + 1))
+          done
+          # -f (glued short options included) and --from-file read the program from a file. jq parses
+          # options anywhere, so every word but the filter is checked (`-.foo` is a filter, not -f);
+          # when the filter is unknown, every word is.
+          for ((k = 1; k < ${#w[@]}; k++)); do
+            [ "$k" -eq "$filter_k" ] && continue
+            a="${w[k]}"
+            [[ "$a" =~ ^-[^-]*f ]] || long_opt "$a" --from-file \
+              && block "jq option '$a' refused (-f and --from-file read the program from a file)."
           done
           # jq modules (import, include) load files that the path check cannot see; env and $ENV
           # print the process environment (outside string literals: ."env" and .env are keys; jq 1.6
