@@ -13,9 +13,22 @@ project_root() {
   printf '%s' "${root%/}"
 }
 
-# Path of the file the tool targets, relative to the project root when inside it.
+# Key a hook matches its `case` patterns on: on Windows (cygpath available) the file system ignores
+# case, so the key is lower-cased and callers match lower-case patterns; elsewhere it is the path as is.
+path_key() {
+  if command -v cygpath >/dev/null 2>&1; then
+    printf '%s' "${1,,}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# Path of the file the tool targets, relative to the project root when inside it, in its original case.
 # Windows paths are converted, then ".." segments are resolved (cygpath, else realpath -m, else
 # a path containing ".." is kept as is and left to the caller).
+# The root prefix is compared on path_key, so it ignores case on Windows only; callers match the
+# result with path_key to ignore case too (or as is, to match the exact case), and use it as is to
+# reach the file (a case-sensitive folder stays exact).
 relative_target() {
   local file="$1" root
   root="$(project_root)"
@@ -27,8 +40,8 @@ relative_target() {
     file="$(realpath -m -- "$file" 2>/dev/null || printf '%s' "$file")"
     root="$(realpath -m -- "$root" 2>/dev/null || printf '%s' "$root")"
   fi
-  case "$file" in
-    "$root"/*) file="${file#"$root"/}" ;;
+  case "$(path_key "$file")" in
+    "$(path_key "$root")"/*) file="${file:${#root}+1}" ;;
   esac
   printf '%s' "$file"
 }
