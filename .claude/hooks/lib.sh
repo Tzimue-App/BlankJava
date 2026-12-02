@@ -25,8 +25,8 @@ relative_target() {
   if command -v cygpath >/dev/null 2>&1; then
     file="$(cygpath -m "$file" 2>/dev/null || printf '%s' "$file")"
     root="$(cygpath -m "$root" 2>/dev/null || printf '%s' "$root")"
-    file="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
-    root="$(printf '%s' "$root" | tr '[:upper:]' '[:lower:]')"
+    file="${file,,}"
+    root="${root,,}"
   elif command -v realpath >/dev/null 2>&1; then
     file="$(realpath -m -- "$file" 2>/dev/null || printf '%s' "$file")"
     root="$(realpath -m -- "$root" 2>/dev/null || printf '%s' "$root")"
