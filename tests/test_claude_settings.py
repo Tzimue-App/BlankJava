@@ -123,13 +123,19 @@ class SettingsTest(unittest.TestCase):
     def merge_globs(self, tool):
         return [body for body in self.rule_bodies(tool) if body.startswith("*gh*")]
 
-    def merge_rules(self, tool, ignore_case):
-        return [command_regex(glob, ignore_case) for glob in self.merge_globs(tool)]
+    def merge_rules(self, tool, ignore_case, only_alias=False):
+        return [
+            command_regex(glob, ignore_case)
+            for glob in self.merge_globs(tool)
+            if not only_alias or "alias" in glob
+        ]
 
-    def assert_gh_rules_deny(self, commands):
+    def assert_gh_rules_deny(self, commands, only_alias=False):
         # Case-sensitive is the strict direction for a deny: a case-folded matcher denies at least as much
         for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=False)
+            rules = self.merge_rules(tool, ignore_case=False, only_alias=only_alias)
+            if only_alias:
+                self.assertTrue(rules, tool)
             for command in commands:
                 with self.subTest(tool=tool, command=command):
                     self.assertTrue(any(r.match(command) for r in rules))
@@ -275,14 +281,31 @@ class SettingsTest(unittest.TestCase):
             "gh.exe alias set pm 'pr merge'",
             "& gh alias set pm 'pr merge'",
             "& gh alias import aliases.yml",
+            # Expansions with no merge text, so only the alias rules can deny them
+            "gh alias set pv 'pr view'",
+            "gh alias set --shell pv 'gh pr view 1'",
+            "GH_REPO=o/r gh alias set pv 'pr view'",
+            "gh.exe alias set pv 'pr view'",
+            "gh.exe alias import aliases.yml",
+            "& gh alias set pv 'pr view'",
+            "& gh alias set --shell pv 'gh pr view 1'",
+            "GH_REPO=o/r gh alias import aliases.yml",
         ]
         self.assert_gh_rules_deny(commands)
+        # Against the alias rules alone, so narrowing one of them fails even when a merge rule matches
+        self.assert_gh_rules_deny(commands, only_alias=True)
 
     def test_upper_case_gh_denied_when_case_is_folded(self):
         # Windows runs GH.exe for `GH`; denied only if the matcher folds case (not checked for Bash)
+        cases = [
+            (False, "GH pr merge 12"),
+            (False, "GH pr -R owner/repo merge 12"),
+            (True, "GH alias set pv 'pr view'"),
+            (True, "GH alias import a.yml"),
+        ]
         for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=True)
-            for command in ("GH pr merge 12", "GH pr -R owner/repo merge 12"):
+            for only_alias, command in cases:
+                rules = self.merge_rules(tool, ignore_case=True, only_alias=only_alias)
                 with self.subTest(tool=tool, command=command):
                     self.assertTrue(any(r.match(command) for r in rules))
 
