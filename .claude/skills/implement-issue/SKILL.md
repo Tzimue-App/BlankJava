@@ -35,7 +35,7 @@ For each sub-issue, the first matching row gives its state:
 | An open pull request whose last pause marker is `### Paused for #<m>` (#<m> done), with every section 6 question of the pull request answered, whether posted before or after the pause | in review: resume first (step 4.7) |
 | An open pull request with the `need-manual` label | waiting for the person |
 | An open pull request whose head commit has the `agent-review` status `success` | waiting for merge |
-| An open pull request otherwise | in review: the next round is 1 + the number of `### Review round` comments after the last `### Rounds reset` |
+| An open pull request otherwise | in review: the next step comes from the marker comments after the last `### Rounds reset`, by the resume rules of section 7 with step 4.4 in place of step 7.6 (a fix pass not done yet, round k+1, or step 4.4 after the last round); the next round is 1 + the number of `### Review round` comments after the last `### Rounds reset` |
 | The sub-issue branch exists (local or remote) | in development |
 | Otherwise | to do |
 
@@ -116,7 +116,7 @@ When every sub-issue is done (or for an issue without sub-issues, after step 4.1
 On resume, once the issue pull request exists, steps 7.2 and 7.4 are skipped (not recorded on the `Skipped` line), and steps 7.1 and 7.3 run again; if step 7.3 committed (a merge of the milestone branch, `CHANGELOG.md`), `git push` before the next step. Git and the marker comments on the issue pull request give the next step; a fix pass is done only once its commits are pushed and its `### Fix round` comment is posted:
 - The last pause marker is `### Paused for #<n>` (#<n> is done, or section 2 would not lead here): if a section 6 question of the issue pull request, posted before or after the pause, has no answer, stop as in section 6; otherwise step 4.7, then round 1 of step 7.5. Otherwise only the marker comments after the last `### Rounds reset` count below.
 - No `### Review round` comment: round 1 of step 7.5.
-- The last marker comment is `### Review round <k>`, with no `### Fix round <k>`: do that fix pass from the findings of the comment, without a new review. After the last round (no `important` finding left to fix, or round 3), it takes only the `nit` findings triaged `fix`, as in step 4.3.
+- The last marker comment is `### Review round <k>`, with no `### Fix round <k>`: do that fix pass from the findings of the comment, without a new review. After the last round (no `important` finding left to fix, or round 3), it takes only the `nit` findings triaged `fix`, as in step 4.3. When no finding of the comment is triaged `fix` (after the last round: no `nit` triaged `fix`), there is no fix pass and no `### Fix round <k>` comment: round k+1, or step 7.6 if round k was the last.
 - The last is `### Fix round <k>`: round k+1, or step 7.6 if round k was the last.
 
 Local commits already unpushed when the run starts (before step 7.1): call `implementer` to finish them, as in step 4.1; never delete them.
