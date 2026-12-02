@@ -1,6 +1,7 @@
 """
 Checks of .claude/settings.json: valid JSON, the secret file deny rules kept (issue #118),
-every spelling of a pull request merge denied (issue #119).
+every spelling of a pull request merge denied (issue #119), creating or importing a gh alias
+denied (issue #152).
 
 Run from the repository root:
     python -m pytest tests/
@@ -122,8 +123,22 @@ class SettingsTest(unittest.TestCase):
     def merge_globs(self, tool):
         return [body for body in self.rule_bodies(tool) if body.startswith("*gh*")]
 
-    def merge_rules(self, tool, ignore_case):
-        return [command_regex(glob, ignore_case) for glob in self.merge_globs(tool)]
+    def merge_rules(self, tool, ignore_case, only_alias=False):
+        return [
+            command_regex(glob, ignore_case)
+            for glob in self.merge_globs(tool)
+            if not only_alias or "alias" in glob
+        ]
+
+    def assert_gh_rules_deny(self, commands, only_alias=False):
+        # Case-sensitive is the strict direction for a deny: a case-folded matcher denies at least as much
+        for tool in ("Bash", "PowerShell"):
+            rules = self.merge_rules(tool, ignore_case=False, only_alias=only_alias)
+            if only_alias:
+                self.assertTrue(rules, tool)
+            for command in commands:
+                with self.subTest(tool=tool, command=command):
+                    self.assertTrue(any(r.match(command) for r in rules))
 
     def path_denied(self, tool, path, ignore_case=True):
         return any(path_regex(glob, ignore_case).match(path) for glob in self.secret_globs(tool))
@@ -253,18 +268,44 @@ class SettingsTest(unittest.TestCase):
             "gh api graphql -f query='mutation { mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"f\"}) { clientMutationId } }'",
             "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
         ]
-        # Case-sensitive is the strict direction for a deny: a case-folded matcher denies at least as much
-        for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=False)
-            for command in commands:
-                with self.subTest(tool=tool, command=command):
-                    self.assertTrue(any(r.match(command) for r in rules))
+        self.assert_gh_rules_deny(commands)
+
+    def test_creating_or_importing_a_gh_alias_denied(self):
+        commands = [
+            "gh alias set pm 'pr merge'",
+            "gh alias set --shell x 'gh pr merge 1'",
+            "gh alias set co 'pr checkout'",
+            "gh alias import aliases.yml",
+            "gh alias import -",
+            "GH_REPO=o/r gh alias set pm 'pr merge'",
+            "gh.exe alias set pm 'pr merge'",
+            "& gh alias set pm 'pr merge'",
+            "& gh alias import aliases.yml",
+            # Expansions with no merge text, so only the alias rules can deny them
+            "gh alias set pv 'pr view'",
+            "gh alias set --shell pv 'gh pr view 1'",
+            "GH_REPO=o/r gh alias set pv 'pr view'",
+            "gh.exe alias set pv 'pr view'",
+            "gh.exe alias import aliases.yml",
+            "& gh alias set pv 'pr view'",
+            "& gh alias set --shell pv 'gh pr view 1'",
+            "GH_REPO=o/r gh alias import aliases.yml",
+        ]
+        self.assert_gh_rules_deny(commands)
+        # Against the alias rules alone, so narrowing one of them fails even when a merge rule matches
+        self.assert_gh_rules_deny(commands, only_alias=True)
 
     def test_upper_case_gh_denied_when_case_is_folded(self):
         # Windows runs GH.exe for `GH`; denied only if the matcher folds case (not checked for Bash)
+        cases = [
+            (False, "GH pr merge 12"),
+            (False, "GH pr -R owner/repo merge 12"),
+            (True, "GH alias set pv 'pr view'"),
+            (True, "GH alias import a.yml"),
+        ]
         for tool in ("Bash", "PowerShell"):
-            rules = self.merge_rules(tool, ignore_case=True)
-            for command in ("GH pr merge 12", "GH pr -R owner/repo merge 12"):
+            for only_alias, command in cases:
+                rules = self.merge_rules(tool, ignore_case=True, only_alias=only_alias)
                 with self.subTest(tool=tool, command=command):
                     self.assertTrue(any(r.match(command) for r in rules))
 
@@ -294,6 +335,8 @@ class SettingsTest(unittest.TestCase):
             "gh pr create --base v0.2.1-a --head chore/119-deny-pr-merge-variants --title \"x\"",
             "python bump_version.py --check origin/v0.2.1-a --head-ref chore/119-deny-pr-merge-variants",
             "git push -u origin chore/119-deny-pr-merge-variants",
+            "gh alias list",
+            "gh alias delete co",
         ]
         # Every Bash / PowerShell deny rule, secret file rules included, not only the merge rules
         for tool in ("Bash", "PowerShell"):
