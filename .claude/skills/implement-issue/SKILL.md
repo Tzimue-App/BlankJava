@@ -20,7 +20,16 @@ Every comment you post starts with the marker line `<!-- implement-issue -->`. A
 1. If `$ARGUMENTS` is not a single issue number, stop and ask for one.
 2. `gh issue view $ARGUMENTS --json number,title,body,milestone,state,labels`. Stop if it is closed.
 3. Sub-issues, in GitHub order: `gh api repos/{owner}/{repo}/issues/$ARGUMENTS/sub_issues --jq '.[] | [.number, .title, .state] | @tsv'`. For each one, read it (`gh issue view <n> --json number,title,body,state`) and its blockers: `gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '.[].number'`. No sub-issue: the issue itself is the only unit (section 4 runs once, on the issue branch, without a sub-issue pull request).
-4. Milestone branch: the milestone title ends with `(vX.Y.Z)`, so the branch is `vX.Y.Z-a`. Issue branch: the remote branch `origin/<type>/$ARGUMENTS-<slug>` (`git fetch origin`, then `git branch -r --list "origin/*/$ARGUMENTS-*"`, excluding the sub-issue branches `*/$ARGUMENTS-<n>-*`). If there is none, stop: `/start-issue $ARGUMENTS` creates it.
+4. Milestone branch: the milestone title ends with `(vX.Y.Z)`, so the branch is `vX.Y.Z-a`. Issue branch: `<type>/$ARGUMENTS-<slug>`, never a sub-issue branch `*/$ARGUMENTS-<m>-*` (`<m>` any number, so an issue branch slug never starts with a number followed by a dash), looked for in this order after `git fetch origin` (if it fails, stop and report its error, with no branch verdict):
+   - On `origin` (`git branch -r --list "origin/*/$ARGUMENTS-*"`): that branch.
+   - Local only (`git branch --list "*/$ARGUMENTS-*"`, no remote match): stop before any change. Name the branch and tell the person to push it, `git push -u origin <branch>`, then to run `/implement-issue $ARGUMENTS` again. Never push it yourself: it was made by hand, or its push was refused in `/start-issue`.
+   - Neither: stop: `/start-issue $ARGUMENTS` creates it.
+
+   Then the issue branch must not be checked out in another worktree, or `git switch` (section 3, step 7.1) fails:
+   - If `git branch --show-current` is the issue branch, the current worktree holds it: go on.
+   - Otherwise, a block of `git worktree list --porcelain` with the line `branch refs/heads/<issue-branch>` is another worktree: stop before any change and name its path (the block's `worktree` line).
+   - If that block has a `prunable` line or its path does not exist, its folder was deleted: tell the person to run `git worktree prune` (first `git worktree unlock <path>` if the block has a `locked` line, which prune skips), then `/implement-issue $ARGUMENTS` again.
+   - Otherwise tell the person, once any session working there has stopped (it may be another run of this issue), to check `git status` there and stash any change with `git stash push -u` (never commit on the issue branch; an unstashed change follows to the other branch), to run `git switch -` there (if it fails, `git switch --detach`), then `/implement-issue $ARGUMENTS` again.
 5. Readiness: first finish any pause cut short (step 4.6) on the open pull requests of the issue (into the issue branch, and the issue pull request). Every sub-issue still to do has its acceptance criteria filled in. If one has not, stop and name it (for a sub-issue of a pause, also the unit it blocks: the person writes its criteria).
 6. Titles: the pull request reuses the issue title, and with a squash merge it becomes the commit subject. Check the title of the issue, and of every sub-issue still to do, against `.github/ISSUE_GUIDELINES.md` *Titles*. If one does not follow it, propose a title that does and ask the person; on a yes, `gh issue edit <n> --title "<title>"`, otherwise keep it.
 
@@ -45,7 +54,7 @@ Show the table to the person, then continue with the first sub-issue that is **i
 
 Sub-issue branch: `<type>/$ARGUMENTS-<n>-<slug>`, with `<type>` from the sub-issue title prefix and `<slug>` 2 to 5 words of its outcome. If it does not exist, `git fetch origin` then `git switch -c <branch> origin/<issue-branch> --no-track`; otherwise `git switch <branch>` and, if it exists on the remote, check that the local branch is not behind it. Stop on tracked changes that are not yours (`git status --short`).
 
-An issue without sub-issues is worked on the issue branch itself: `git switch <issue-branch>` (a session started with `claude -w` begins on a branch of its own), then `git pull --ff-only`.
+An issue without sub-issues is worked on the issue branch itself: `git switch <issue-branch>` (a session started with `claude -w` begins on a branch of its own, made from `dev`; step 1.4 checked that no other worktree holds the issue branch), then `git pull --ff-only`.
 
 ## 4. Implement and review one unit
 
