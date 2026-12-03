@@ -19,6 +19,13 @@ ISSUE_STATUS_SKILL = os.path.join(
 )
 ANY_DEPTH = "//**/"
 
+# The read calls /issue-status makes (steps 1 and 2, through steps 1.2 to 1.4 of /implement-issue, #159)
+ISSUE_STATUS_READ_CALLS = [
+    "gh api repos/{owner}/{repo}/issues/19/sub_issues --jq '.[] | [.number, .title, .state] | @tsv'",
+    "gh api repos/{owner}/{repo}/issues/21/dependencies/blocked_by --jq '.[] | [.number, .state, .state_reason] | @tsv'",
+    "gh api repos/{owner}/{repo}/commits/abc123/status --jq '.statuses[] | select(.context==\"agent-review\") | .state'",
+]
+
 # Path corpus, shared with tests/test_audit_write_guard.py (parity of the Bash guard, #123).
 DENIED_PATHS = [
     "C:/x/infra/secrets/a.txt",
@@ -354,35 +361,34 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(self.merge_globs("Bash"))
         self.assertEqual(self.merge_globs("Bash"), self.merge_globs("PowerShell"))
 
+    def test_issue_status_read_calls_not_denied(self):
+        for tool in ("Bash", "PowerShell"):
+            rules = [command_regex(body) for body in self.rule_bodies(tool)]
+            self.assertTrue(rules)
+            for command in ISSUE_STATUS_READ_CALLS:
+                with self.subTest(tool=tool, command=command):
+                    self.assertFalse(any(r.match(command) for r in rules))
+
 
 def skill_allowed_tools(path):
     """Rules of the ``allowed-tools`` line of a skill's front matter."""
     with open(path, encoding="utf-8") as f:
-        text = f.read()
-    front = text.split("---", 2)[1]
+        front = f.read().split("---", 2)[1]
     for line in front.splitlines():
         if line.startswith("allowed-tools:"):
-            return [rule.strip() for rule in line[len("allowed-tools:") :].split("),")]
+            return re.findall(r"\w+\([^)]*\)", line)
     return []
 
 
 class IssueStatusAllowedToolsTest(unittest.TestCase):
-    # The read calls /issue-status makes (steps 1 and 2, through steps 1.2 to 1.4 of /implement-issue)
-    READ_CALLS = [
-        "gh api repos/{owner}/{repo}/issues/19/sub_issues --jq '.[] | [.number, .title, .state] | @tsv'",
-        "gh api repos/{owner}/{repo}/issues/21/dependencies/blocked_by --jq '.[] | [.number, .state, .state_reason] | @tsv'",
-        "gh api repos/{owner}/{repo}/commits/abc123/status --jq '.statuses[] | select(.context==\"agent-review\") | .state'",
-    ]
-
     def setUp(self):
-        self.rules = [r if r.endswith(")") else r + ")" for r in skill_allowed_tools(ISSUE_STATUS_SKILL)]
+        self.rules = skill_allowed_tools(ISSUE_STATUS_SKILL)
         self.bash_globs = [r[len("Bash(") : -1] for r in self.rules if r.startswith("Bash(")]
 
     def test_no_broad_gh_api_rule(self):
         self.assertTrue(self.bash_globs)
         for glob in self.bash_globs:
             with self.subTest(glob=glob):
-                self.assertNotRegex(glob, r"^gh api\s*\*")
                 self.assertFalse(command_regex(glob).match("gh api repos/{owner}/{repo}/pulls/1"))
 
     def test_one_rule_per_endpoint(self):
@@ -395,17 +401,9 @@ class IssueStatusAllowedToolsTest(unittest.TestCase):
 
     def test_read_calls_allowed_by_the_skill(self):
         regexes = [command_regex(glob, ignore_case=False) for glob in self.bash_globs]
-        for command in self.READ_CALLS:
+        for command in ISSUE_STATUS_READ_CALLS:
             with self.subTest(command=command):
                 self.assertTrue(any(r.match(command) for r in regexes))
-
-    def test_read_calls_not_denied_by_settings(self):
-        deny = load_settings()["permissions"]["deny"]
-        rules = [command_regex(r[len("Bash(") : -1]) for r in deny if r.startswith("Bash(")]
-        self.assertTrue(rules)
-        for command in self.READ_CALLS:
-            with self.subTest(command=command):
-                self.assertFalse(any(r.match(command) for r in rules))
 
 
 if __name__ == "__main__":
