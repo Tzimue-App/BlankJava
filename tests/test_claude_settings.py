@@ -354,15 +354,45 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.merge_globs("Bash"), self.merge_globs("PowerShell"))
 
 
+def allowed_tools(text):
+    """Entries of the allowed-tools key of a skill's front matter: the inline value plus any
+    indented or `- ` continuation lines (YAML list or folded form)."""
+    front = text.split("---", 2)[1]
+    lines = front.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("allowed-tools:")]
+    if len(starts) != 1:
+        raise AssertionError(f"expected one allowed-tools key, found {len(starts)}")
+    parts = [lines[starts[0]][len("allowed-tools:") :]]
+    for line in lines[starts[0] + 1 :]:
+        if not line.strip():
+            continue
+        if not (line[0].isspace() or line.startswith("-")):
+            break
+        parts.append(line.strip().removeprefix("- "))
+    value = " ".join(parts).strip().strip("[]")
+    return [e.strip().strip("'\"") for e in re.split(r",|\s(?=[A-Z]\w*\()", value) if e.strip()]
+
+
 class IssueStatusAllowedToolsTest(unittest.TestCase):
     def test_no_gh_api_rule(self):
         # A gh api wildcard narrow enough for the reads would still allow writes (#159).
         with open(ISSUE_STATUS_SKILL, encoding="utf-8") as f:
-            front = f.read().split("---", 2)[1]
-        allowed = [line for line in front.splitlines() if line.startswith("allowed-tools:")]
-        self.assertEqual(len(allowed), 1)
-        self.assertIn("Bash(gh pr view*)", allowed[0])
-        self.assertNotIn("gh api", allowed[0])
+            allowed = allowed_tools(f.read())
+        self.assertIn("Bash(gh pr view*)", allowed)
+        self.assertFalse([e for e in allowed if "gh api" in e])
+
+    def test_list_form_is_read_whole(self):
+        text = (
+            "---\nname: x\nallowed-tools:\n  - Bash(gh pr view*)\n  - Bash(gh api repos/*)\n"
+            "description: y\n---\nbody\n"
+        )
+        allowed = allowed_tools(text)
+        self.assertEqual(allowed, ["Bash(gh pr view*)", "Bash(gh api repos/*)"])
+        self.assertTrue([e for e in allowed if "gh api" in e])
+
+    def test_continuation_lines_are_read(self):
+        text = "---\nallowed-tools: Bash(gh pr view*),\n  Bash(gh api x*)\nname: x\n---\n"
+        self.assertEqual(allowed_tools(text), ["Bash(gh pr view*)", "Bash(gh api x*)"])
 
 
 if __name__ == "__main__":
