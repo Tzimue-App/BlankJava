@@ -1,7 +1,7 @@
 """
 Checks of .claude/settings.json: valid JSON, the secret file deny rules kept (issue #118),
 every spelling of a pull request merge denied (issue #119), creating or importing a gh alias
-denied (issue #152).
+denied (issue #152), no gh api rule in the allowed-tools of /issue-status (issue #159).
 
 Run from the repository root:
     python -m pytest tests/
@@ -13,6 +13,9 @@ import re
 import unittest
 
 SETTINGS = os.path.join(os.path.dirname(__file__), "..", ".claude", "settings.json")
+ISSUE_STATUS_SKILL = os.path.join(
+    os.path.dirname(__file__), "..", ".claude", "skills", "issue-status", "SKILL.md"
+)
 ANY_DEPTH = "//**/"
 
 # Path corpus, shared with tests/test_audit_write_guard.py (parity of the Bash guard, #123).
@@ -349,6 +352,17 @@ class SettingsTest(unittest.TestCase):
     def test_bash_and_powershell_deny_the_same_merge_rules(self):
         self.assertTrue(self.merge_globs("Bash"))
         self.assertEqual(self.merge_globs("Bash"), self.merge_globs("PowerShell"))
+
+
+class IssueStatusAllowedToolsTest(unittest.TestCase):
+    def test_no_gh_api_rule(self):
+        # A gh api wildcard narrow enough for the reads would still allow writes (#159).
+        with open(ISSUE_STATUS_SKILL, encoding="utf-8") as f:
+            front = f.read().split("---", 2)[1]
+        allowed = [line for line in front.splitlines() if line.startswith("allowed-tools:")]
+        self.assertEqual(len(allowed), 1)
+        self.assertIn("Bash(gh pr view*)", allowed[0])
+        self.assertNotIn("gh api", allowed[0])
 
 
 if __name__ == "__main__":
