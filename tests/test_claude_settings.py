@@ -1,7 +1,7 @@
 """
 Checks of .claude/settings.json: valid JSON, the secret file deny rules kept (issue #118),
 every spelling of a pull request merge denied (issue #119), creating or importing a gh alias
-denied (issue #152).
+denied (issue #152), no gh api rule in the allowed-tools of /issue-status (issue #159).
 
 Run from the repository root:
     python -m pytest tests/
@@ -13,6 +13,9 @@ import re
 import unittest
 
 SETTINGS = os.path.join(os.path.dirname(__file__), "..", ".claude", "settings.json")
+ISSUE_STATUS_SKILL = os.path.join(
+    os.path.dirname(__file__), "..", ".claude", "skills", "issue-status", "SKILL.md"
+)
 ANY_DEPTH = "//**/"
 
 # Path corpus, shared with tests/test_audit_write_guard.py (parity of the Bash guard, #123).
@@ -349,6 +352,79 @@ class SettingsTest(unittest.TestCase):
     def test_bash_and_powershell_deny_the_same_merge_rules(self):
         self.assertTrue(self.merge_globs("Bash"))
         self.assertEqual(self.merge_globs("Bash"), self.merge_globs("PowerShell"))
+
+
+def allowed_tools(text):
+    """Entries of the allowed-tools key of a skill's front matter: the inline value plus any
+    indented or `- ` continuation lines (YAML list or folded form)."""
+    front = text.split("---", 2)[1]
+    lines = front.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("allowed-tools:")]
+    if len(starts) != 1:
+        raise AssertionError(f"expected one allowed-tools key, found {len(starts)}")
+    parts = [lines[starts[0]][len("allowed-tools:") :]]
+    for line in lines[starts[0] + 1 :]:
+        if not line.strip():
+            continue
+        if not (line[0].isspace() or line.startswith("-")):
+            break
+        parts.append(line.strip().removeprefix("- "))
+    value = " ".join(parts).strip().strip("[]")
+    return [e.strip().strip("'\"") for e in re.split(r",|\s(?=[A-Z]\w*\()", value) if e.strip()]
+
+
+GH_API_WRITE = "gh api repos/x/y/statuses/z -f state=success"
+
+
+def allows_gh_api_write(entry):
+    """Whether an allowed-tools entry would allow GH_API_WRITE: a bare ``Bash``, or a
+    ``Bash(<glob>)`` whose glob (legacy ``:*`` suffix read as ``*``) matches it whole."""
+    if entry == "Bash":
+        return True
+    match = re.fullmatch(r"Bash\((.*)\)", entry)
+    if not match:
+        return False
+    glob = match.group(1)
+    if glob.endswith(":*"):
+        glob = glob[: -len(":*")] + "*"
+    return bool(command_regex(glob).match(GH_API_WRITE))
+
+
+class IssueStatusAllowedToolsTest(unittest.TestCase):
+    def test_no_gh_api_rule(self):
+        # A gh api wildcard narrow enough for the reads would still allow writes (#159).
+        with open(ISSUE_STATUS_SKILL, encoding="utf-8") as f:
+            allowed = allowed_tools(f.read())
+        self.assertIn("Bash(gh pr view*)", allowed)
+        self.assertFalse([e for e in allowed if "gh api" in e])
+        self.assertFalse([e for e in allowed if allows_gh_api_write(e)])
+
+    def test_broad_bash_rules_allow_gh_api_writes(self):
+        for entry in ["Bash", "Bash(*)", "Bash(gh *)", "Bash(gh:*)", "Bash(gh api:*)", "Bash(GH *)"]:
+            with self.subTest(entry=entry):
+                self.assertTrue(allows_gh_api_write(entry))
+
+    def test_narrow_rules_do_not_allow_gh_api_writes(self):
+        entries = [
+            "Bash(gh issue view*)", "Bash(gh pr list*)", "Bash(gh pr view*)",
+            "Bash(git fetch*)", "Bash(git branch*)", "Bash(git log*)", "Read", "Grep",
+        ]
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertFalse(allows_gh_api_write(entry))
+
+    def test_list_form_is_read_whole(self):
+        text = (
+            "---\nname: x\nallowed-tools:\n  - Bash(gh pr view*)\n  - Bash(gh api repos/*)\n"
+            "description: y\n---\nbody\n"
+        )
+        allowed = allowed_tools(text)
+        self.assertEqual(allowed, ["Bash(gh pr view*)", "Bash(gh api repos/*)"])
+        self.assertTrue([e for e in allowed if "gh api" in e])
+
+    def test_continuation_lines_are_read(self):
+        text = "---\nallowed-tools: Bash(gh pr view*),\n  Bash(gh api x*)\nname: x\n---\n"
+        self.assertEqual(allowed_tools(text), ["Bash(gh pr view*)", "Bash(gh api x*)"])
 
 
 if __name__ == "__main__":
