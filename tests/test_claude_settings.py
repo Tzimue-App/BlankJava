@@ -373,6 +373,23 @@ def allowed_tools(text):
     return [e.strip().strip("'\"") for e in re.split(r",|\s(?=[A-Z]\w*\()", value) if e.strip()]
 
 
+GH_API_WRITE = "gh api repos/x/y/statuses/z -f state=success"
+
+
+def allows_gh_api_write(entry):
+    """Whether an allowed-tools entry would allow GH_API_WRITE: a bare ``Bash``, or a
+    ``Bash(<glob>)`` whose glob (legacy ``:*`` suffix read as ``*``) matches it whole."""
+    if entry == "Bash":
+        return True
+    match = re.fullmatch(r"Bash\((.*)\)", entry)
+    if not match:
+        return False
+    glob = match.group(1)
+    if glob.endswith(":*"):
+        glob = glob[: -len(":*")] + "*"
+    return bool(command_regex(glob).match(GH_API_WRITE))
+
+
 class IssueStatusAllowedToolsTest(unittest.TestCase):
     def test_no_gh_api_rule(self):
         # A gh api wildcard narrow enough for the reads would still allow writes (#159).
@@ -380,6 +397,21 @@ class IssueStatusAllowedToolsTest(unittest.TestCase):
             allowed = allowed_tools(f.read())
         self.assertIn("Bash(gh pr view*)", allowed)
         self.assertFalse([e for e in allowed if "gh api" in e])
+        self.assertFalse([e for e in allowed if allows_gh_api_write(e)])
+
+    def test_broad_bash_rules_allow_gh_api_writes(self):
+        for entry in ["Bash", "Bash(*)", "Bash(gh *)", "Bash(gh:*)", "Bash(gh api:*)", "Bash(GH *)"]:
+            with self.subTest(entry=entry):
+                self.assertTrue(allows_gh_api_write(entry))
+
+    def test_narrow_rules_do_not_allow_gh_api_writes(self):
+        entries = [
+            "Bash(gh issue view*)", "Bash(gh pr list*)", "Bash(gh pr view*)",
+            "Bash(git fetch*)", "Bash(git branch*)", "Bash(git log*)", "Read", "Grep",
+        ]
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertFalse(allows_gh_api_write(entry))
 
     def test_list_form_is_read_whole(self):
         text = (
