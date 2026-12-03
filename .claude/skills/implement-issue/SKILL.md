@@ -40,7 +40,7 @@ For each sub-issue, the first matching row gives its state:
 | Fact (GitHub or git) | State |
 |---|---|
 | Closed with `stateReason` `NOT_PLANNED` | dropped: no pull request is opened for it, and a pull request or branch it has is left as is |
-| A merged pull request into the issue branch whose body has `Closes #<n>` (`gh pr list --base <issue-branch> --state merged --limit 100 --json number,body`, read directly with no search index, which can lag right after step 4.5) | done (if the sub-issue is still open, close it as in step 4.5) |
+| A merged pull request into the issue branch whose body has `Closes #<n>` as a whole number, not followed by a digit (`Closes #160` does not close #16): `gh pr list --base <issue-branch> --state merged --limit 1000 --json number,body --jq '.[] \| select(.body \| test("(?i)closes #<n>([^0-9]\|$)")) \| .number'` (`gh` pages by itself up to `--limit`; its `--jq` has no lookahead), read directly with no search index, which can lag right after step 4.5 | done (if the sub-issue is still open, close it as in step 4.5) |
 | Closed for another reason (`COMPLETED`, `DUPLICATE`), with no such merged pull request | closed by hand: stop (step 1.5) |
 | Its blockers are not all done or dropped, or an open pull request whose last pause marker (`### Paused for #<m>` or `### Rounds reset`) is `### Paused for #<m>` with #<m> neither done nor dropped | blocked |
 | An open pull request whose last pause marker is `### Paused for #<m>` (#<m> done or dropped), with every section 6 question of the pull request answered, whether posted before or after the pause | in review: resume first (step 4.7) |
